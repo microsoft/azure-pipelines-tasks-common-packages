@@ -144,6 +144,15 @@
         </Str>
         <Disp Icon="Str" />
       </Item>
+      <Item ItemId=";loc.messages.InvalidRegistryHost" ItemType="0" PsrId="306" Leaf="true">
+        <Str Cat="Text">
+          <Val><![CDATA[The container registry host '%s' is not a recognized Azure Container Registry login server.]]></Val>
+          <Tgt Cat="Text" Stat="Loc" Orig="New">
+            <Val><![CDATA[容器注册表主机 '%s' 不是可识别的 Azure 容器注册表 登录服务器。]]></Val>
+          </Tgt>
+        </Str>
+        <Disp Icon="Str" />
+      </Item>
       <Item ItemId=";loc.messages.LoggingOutFromRegistry" ItemType="0" PsrId="306" Leaf="true">
         <Str Cat="Text">
           <Val><![CDATA[Trying to logout from registry: %s]]></Val>
@@ -212,6 +221,15 @@
           <Val><![CDATA[Restoring the previous login auth data for the registry: %s]]></Val>
           <Tgt Cat="Text" Stat="Loc" Orig="New">
             <Val><![CDATA[正在还原注册表以前的登录身份验证数据: %s]]></Val>
+          </Tgt>
+        </Str>
+        <Disp Icon="Str" />
+      </Item>
+      <Item ItemId=";loc.messages.UnrecognizedRegistryHost" ItemType="0" PsrId="306" Leaf="true">
+        <Str Cat="Text">
+          <Val><![CDATA[The container registry host '%s' is not a recognized Azure Container Registry login server (service connection: %s, authentication scheme: %s).]]></Val>
+          <Tgt Cat="Text" Stat="Loc" Orig="New">
+            <Val><![CDATA[容器注册表主机 '%s' 不是可识别的 Azure 容器注册表 登录服务器 (服务连接： %s，身份验证方案： %s)。]]></Val>
           </Tgt>
         </Str>
         <Disp Icon="Str" />

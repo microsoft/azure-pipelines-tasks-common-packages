@@ -309,6 +309,15 @@
         </Str>
         <Disp Icon="Str" />
       </Item>
+      <Item ItemId=";loc.messages.XdtTransformationDoctypeNotAllowed" ItemType="0" PsrId="306" Leaf="true">
+        <Str Cat="Text">
+          <Val><![CDATA[The XML transform file %s contains a DOCTYPE declaration, which is not supported by Azure Pipelines XML transformations. Remove the DOCTYPE declaration and any DTD dependencies. No transformation was run.]]></Val>
+          <Tgt Cat="Text" Stat="Loc" Orig="New">
+            <Val><![CDATA[El archivo de transformación XML %s contiene una declaración DOCTYPE, que no es compatible con las transformaciones XML de Azure Pipelines. Quite la declaración DOCTYPE y todas las dependencias de DTD. No se ejecutó ninguna transformación.]]></Val>
+          </Tgt>
+        </Str>
+        <Disp Icon="Str" />
+      </Item>
       <Item ItemId=";loc.messages.XdtTransformationErrorWhileTransforming" ItemType="0" PsrId="306" Leaf="true">
         <Str Cat="Text">
           <Val><![CDATA[XML transformation error while transforming %s using %s.]]></Val>

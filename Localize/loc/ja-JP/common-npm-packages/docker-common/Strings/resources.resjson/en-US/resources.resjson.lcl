@@ -144,6 +144,12 @@
         </Str>
         <Disp Icon="Str" />
       </Item>
+      <Item ItemId=";loc.messages.InvalidRegistryHost" ItemType="0" PsrId="306" Leaf="true">
+        <Str Cat="Text">
+          <Val><![CDATA[The container registry host '%s' is not a recognized Azure Container Registry login server.]]></Val>
+        </Str>
+        <Disp Icon="Str" />
+      </Item>
       <Item ItemId=";loc.messages.LoggingOutFromRegistry" ItemType="0" PsrId="306" Leaf="true">
         <Str Cat="Text">
           <Val><![CDATA[Trying to logout from registry: %s]]></Val>
@@ -212,6 +218,15 @@
           <Val><![CDATA[Restoring the previous login auth data for the registry: %s]]></Val>
           <Tgt Cat="Text" Stat="Loc" Orig="New">
             <Val><![CDATA[レジストリの前回のログイン認証データを復元しています: %s]]></Val>
+          </Tgt>
+        </Str>
+        <Disp Icon="Str" />
+      </Item>
+      <Item ItemId=";loc.messages.UnrecognizedRegistryHost" ItemType="0" PsrId="306" Leaf="true">
+        <Str Cat="Text">
+          <Val><![CDATA[The container registry host '%s' is not a recognized Azure Container Registry login server (service connection: %s, authentication scheme: %s).]]></Val>
+          <Tgt Cat="Text" Stat="Loc" Orig="New">
+            <Val><![CDATA[コンテナー レジストリ ホスト '%s' は、認識されている Azure Container Registry ログイン サーバーではありません (サービス接続: %s、認証スキーム: %s)。]]></Val>
           </Tgt>
         </Str>
         <Disp Icon="Str" />
