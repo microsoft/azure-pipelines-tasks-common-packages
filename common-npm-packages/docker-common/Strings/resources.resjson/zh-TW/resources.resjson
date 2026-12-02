@@ -14,6 +14,8 @@
   "loc.messages.FileContentSynced": "檔案內容已同步到磁碟。內容為 %s。",
   "loc.messages.FoundDockerConfigStoredInTempPath": "找不到儲存在暫存路徑中的 Docker 組態。Docker 組態路徑: %s，Docker 組態: %s",
   "loc.messages.FoundLoginsForOtherRegistries": "找到其他登錄的登入資訊。正在嘗試從登錄的 Docker 組態移除驗證: %s",
+  "loc.messages.InvalidRegistryHost": "The container registry host '%s' is not a recognized Azure Container Registry login server.",
+  "loc.messages.UnrecognizedRegistryHost": "The container registry host '%s' is not a recognized Azure Container Registry login server (service connection: %s, authentication scheme: %s).",
   "loc.messages.LoggingOutFromRegistry": "正在嘗試從登錄登出: %s",
   "loc.messages.LoggingOutWithNoRegistrySpecified": "正在登出。因為未指定登錄，所以正在從暫存 Docker 組態移除所有驗證資料。",
   "loc.messages.NoAuthInfoFoundInDockerConfig": "在 Docker 組態中找不到任何驗證。因此未傳回任何登錄 URL。",

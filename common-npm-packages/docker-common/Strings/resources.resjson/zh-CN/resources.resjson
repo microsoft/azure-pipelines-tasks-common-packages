@@ -14,6 +14,8 @@
   "loc.messages.FileContentSynced": "文件内容已同步到磁盘。内容为 %s。",
   "loc.messages.FoundDockerConfigStoredInTempPath": "已找到临时路径中存储的 Docker 配置。Docker 配置路径: %s，Docker 配置: %s",
   "loc.messages.FoundLoginsForOtherRegistries": "已找到其他注册表的登录信息。正在尝试从 Docker 配置中删除注册表的身份验证: %s",
+  "loc.messages.InvalidRegistryHost": "The container registry host '%s' is not a recognized Azure Container Registry login server.",
+  "loc.messages.UnrecognizedRegistryHost": "The container registry host '%s' is not a recognized Azure Container Registry login server (service connection: %s, authentication scheme: %s).",
   "loc.messages.LoggingOutFromRegistry": "正在尝试从注册表注销: %s",
   "loc.messages.LoggingOutWithNoRegistrySpecified": "正在注销。由于未指定任何注册表，因此正在从临时 Docker 配置中删除所有身份验证数据。",
   "loc.messages.NoAuthInfoFoundInDockerConfig": "在 Docker 配置中找不到身份验证。因此，将返回 0 个注册表 URL 的身份验证。",
