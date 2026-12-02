@@ -3,5 +3,6 @@
   "loc.messages.TempKeychainSetupFailed": "Nous n’avons pas pu ajouter le trousseau de clés temporaire au chemin d’accès de recherche des trousseaux de clés.",
   "loc.messages.ProvProfileDetailsNotFound": "Nous n’avons pas pu localiser des détails du profil de provisionnement : %s",
   "loc.messages.ProvProfileUUIDNotFound": "Nous n’avons pas pu localiser l’identificateur global unique (GUID) du profil de provisionnement %s",
-  "loc.messages.ProvProfileNameNotFound": "Nous n’avons pas pu localiser le nom du profil de provisionnement %s"
+  "loc.messages.ProvProfileNameNotFound": "Nous n’avons pas pu localiser le nom du profil de provisionnement %s",
+  "loc.messages.ProvProfileIdentifierInvalid": "Provisioning profile identifier must be a file name and cannot contain path separators."
 }
