@@ -186,5 +186,6 @@
   "loc.messages.UpdatedAppServiceConfigurationSettings": "App Service 구성 설정을 업데이트했습니다.",
   "loc.messages.UpdatingAppServiceApplicationSettings": "App Service 애플리케이션 설정을 업데이트하는 중입니다. 데이터: %s",
   "loc.messages.UpdatingAppServiceConfigurationSettings": "App Service 구성 설정을 업데이트하는 중입니다. 데이터: %s",
-  "loc.messages.VirtualApplicationDoesNotExist": "가상 응용 프로그램이 없습니다. %s"
+  "loc.messages.VirtualApplicationDoesNotExist": "가상 응용 프로그램이 없습니다. %s",
+  "loc.messages.ErrorInSettingUpSubscription": "Error in setting up subscription"
 }

@@ -186,5 +186,6 @@
   "loc.messages.UpdatedAppServiceConfigurationSettings": "Параметры конфигурации службы приложений обновлены.",
   "loc.messages.UpdatingAppServiceApplicationSettings": "Обновляются параметры приложений службы приложений. Данные: %s",
   "loc.messages.UpdatingAppServiceConfigurationSettings": "Выполняется попытка изменить параметры конфигурации Службы приложений. Данные: %s",
-  "loc.messages.VirtualApplicationDoesNotExist": "Виртуальное приложение не существует: %s"
+  "loc.messages.VirtualApplicationDoesNotExist": "Виртуальное приложение не существует: %s",
+  "loc.messages.ErrorInSettingUpSubscription": "Error in setting up subscription"
 }

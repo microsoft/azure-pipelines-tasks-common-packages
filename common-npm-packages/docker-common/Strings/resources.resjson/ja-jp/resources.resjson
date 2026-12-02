@@ -14,6 +14,8 @@
   "loc.messages.FileContentSynced": "ファイルの内容がディスクに同期されました。内容は %s です。",
   "loc.messages.FoundDockerConfigStoredInTempPath": "一時パスに格納されている Docker 構成が見つかりました。Docker 構成パス: %s、Docker 構成: %s",
   "loc.messages.FoundLoginsForOtherRegistries": "他のレジストリのログイン情報が見つかりました。次のレジストリの Docker 構成から認証を削除しようとしています: %s",
+  "loc.messages.InvalidRegistryHost": "The container registry host '%s' is not a recognized Azure Container Registry login server.",
+  "loc.messages.UnrecognizedRegistryHost": "The container registry host '%s' is not a recognized Azure Container Registry login server (service connection: %s, authentication scheme: %s).",
   "loc.messages.LoggingOutFromRegistry": "レジストリからログアウトしようとしています: %s",
   "loc.messages.LoggingOutWithNoRegistrySpecified": "ログアウトしています。レジストリが指定されていないため、すべての認証データを一時 Docker 構成から削除しています。",
   "loc.messages.NoAuthInfoFoundInDockerConfig": "Docker 構成に認証が見つかりませんでした。したがって、0 のレジストリ URL を返します。",

@@ -6,6 +6,7 @@
   "loc.messages.XDTTransformationsappliedsuccessfully": "已成功套用 XML 轉換",
   "loc.messages.CannotPerformXdtTransformationOnNonWindowsPlatform": "無法在非 Windows 平台執行 XML 轉換。",
   "loc.messages.XdtTransformationErrorWhileTransforming": "轉換 %s (使用 %s) 時發生 XML 轉換錯誤。",
+  "loc.messages.XdtTransformationDoctypeNotAllowed": "The XML transform file %s contains a DOCTYPE declaration, which is not supported by Azure Pipelines XML transformations. Remove the DOCTYPE declaration and any DTD dependencies. No transformation was run.",
   "loc.messages.JSONParseError": "無法剖析 JSON 檔案: %s。錯誤: %s",
   "loc.messages.NOJSONfilematchedwithspecificpattern": "沒有符合特定模式 %s 的 JSON 檔案。",
   "loc.messages.FailedToApplyTransformation": "無法對指定的套件套用轉換。請確認下列事項。",

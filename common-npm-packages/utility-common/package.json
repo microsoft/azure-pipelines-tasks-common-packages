@@ -1,6 +1,6 @@
 {
     "name": "azure-pipelines-tasks-utility-common",
-    "version": "3.284.0",
+    "version": "3.284.1",
     "description": "Common Library for Azure Rest Calls",
     "repository": {
         "type": "git",
@@ -31,10 +31,16 @@
         "mocha": "^11.8.0",
         "typescript": "4.9.5"
     },
-    "overrides": {       
-	    "serialize-javascript": "^7.0.5",
-        "brace-expansion@1.x": { ".": "^1.1.22" },
-        "brace-expansion@2.x": { ".": "^2.1.7" },
-        "js-yaml@4.x": { ".": "^4.3.2" }
+    "overrides": {
+        "serialize-javascript": "^7.0.5",
+        "brace-expansion@1.x": {
+            ".": "^1.1.22"
+        },
+        "brace-expansion@2.x": {
+            ".": "^2.1.7"
+        },
+        "js-yaml@4.x": {
+            ".": "^4.3.2"
+        }
     }
 }
