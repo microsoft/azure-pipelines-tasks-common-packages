@@ -1,11 +1,12 @@
 "use strict";
 
 import * as tl from "azure-pipelines-task-lib/task";
-import * as Q from "q";
+import * as tr from "azure-pipelines-task-lib/toolrunner";
 import ContainerConnection from "./containerconnection";
 import * as pipelineUtils from "./pipelineutils";
 import * as path from "path";
 import * as crypto from "crypto";
+import { createDockerExecSyncOutputOptions, DOCKER_ERRLINE_SANITIZATION_PIPELINE_FEATURE, sanitizeVsoCommandMarkers } from "./vsoCommandSanitizer";
 
 const matchPatternForSize = new RegExp(/[\d\.]+/);
 const orgUrl = tl.getVariable('System.TeamFoundationCollectionUri');
@@ -43,7 +44,12 @@ export function build(connection: ContainerConnection, dockerFile: string, comma
         output += data;
     });
 
-    return connection.execCommand(command).then(() => {
+    // Filter what is written to the live build log so that ##vso[] markers in
+    // Docker build output are not parsed by the agent as logging commands.
+    // Note: `output` below is the RAW command output and is handed to
+    // onCommandOut() unfiltered on purpose, because callers parse it for image
+    // IDs and digests. Callers must not print it to the log unfiltered.
+    return connection.execCommand(command, createSanitizedExecOptions()).then(() => {
         // Return the std output of the command by calling the delegate
         onCommandOut(output);
     });
@@ -60,7 +66,10 @@ export function command(connection: ContainerConnection, dockerCommand: string, 
         output += data;
     });
 
-    return connection.execCommand(command).then(() => {
+    // Filter what is written to the live build log so that ##vso[] markers in
+    // Docker output are not parsed by the agent as logging commands. `output`
+    // stays raw for the caller's parsing and must not be logged unfiltered.
+    return connection.execCommand(command, createSanitizedExecOptions()).then(() => {
         // Return the std output of the command by calling the delegate
         onCommandOut(output);
     });
@@ -78,7 +87,10 @@ export function push(connection: ContainerConnection, image: string, commandArgu
         output += data;
     });
 
-    return connection.execCommand(command).then(() => {
+    // Filter what is written to the live build log so that ##vso[] markers in
+    // Docker output are not parsed by the agent as logging commands. `output`
+    // stays raw for the caller's parsing and must not be logged unfiltered.
+    return connection.execCommand(command, createSanitizedExecOptions()).then(() => {
         // Return the std output of the command by calling the delegate
         onCommandOut(image, output + "\n");
     });
@@ -96,7 +108,10 @@ export function start(connection: ContainerConnection, container: string, comman
         output += data;
     });
 
-    return connection.execCommand(command).then(() => {
+    // Filter what is written to the live build log so that ##vso[] markers in
+    // Docker output are not parsed by the agent as logging commands. `output`
+    // stays raw for the caller's parsing and must not be logged unfiltered.
+    return connection.execCommand(command, createSanitizedExecOptions()).then(() => {
         // Return the std output of the command by calling the delegate
         onCommandOut(container, output + "\n");
     });
@@ -114,7 +129,10 @@ export function stop(connection: ContainerConnection, container: string, command
         output += data;
     });
 
-    return connection.execCommand(command).then(() => {
+    // Filter what is written to the live build log so that ##vso[] markers in
+    // Docker output are not parsed by the agent as logging commands. `output`
+    // stays raw for the caller's parsing and must not be logged unfiltered.
+    return connection.execCommand(command, createSanitizedExecOptions()).then(() => {
         // Return the std output of the command by calling the delegate
         onCommandOut(container, output + "\n");
     });
@@ -326,7 +344,6 @@ export async function getHistory(connection: ContainerConnection, image: string)
     command.arg("--no-trunc");
     command.arg(image);
 
-    const defer = Q.defer();
     // setup variable to store the command output
     let output = "";
     command.on("stdout", data => {
@@ -334,19 +351,15 @@ export async function getHistory(connection: ContainerConnection, image: string)
     });
 
     try {
-        connection.execCommand(command).then(() => {
-            defer.resolve();
-        });
+        await connection.execCommand(command, createSanitizedExecOptions());
     }
     catch (e) {
         // Swallow any exceptions encountered in executing command
         // such as --format flag not supported in old docker cli versions
         output = null;
-        defer.resolve();
         tl.warning("Not publishing to image meta data store as get history failed with error " + e);
     }
 
-    await defer.promise;
     return output;
 }
 
@@ -359,7 +372,6 @@ export async function getImageRootfsLayers(connection: ContainerConnection, imag
     command.arg(imageDigest);
     command.arg(["-f", "{{.RootFS.Layers}}"]);
 
-    const defer = Q.defer();
     // setup variable to store the command output
     let output = "";
     command.on("stdout", data => {
@@ -367,18 +379,19 @@ export async function getImageRootfsLayers(connection: ContainerConnection, imag
     });
 
     try {
-        connection.execCommand(command).then(() => {
-            defer.resolve();
-        });
+        await connection.execCommand(command, createSanitizedExecOptions());
     }
     catch (e) {
         // Swallow any exceptions encountered in executing command
         output = null;
-        defer.resolve();
         tl.warning("get image inspect failed with error " + e);
     }
 
-    await defer.promise;
+    if (output === null) {
+        // Only the exception path sets output to null; a successful command with
+        // genuinely empty stdout ("") falls through unchanged, matching prior behavior.
+        return [];
+    }
 
     // Remove '[' and ']' from output
     output = output.replace(/\[/g, "");
@@ -431,4 +444,23 @@ function generateV2Name(input: string): string {
 function isBuildKitBuild(): boolean {
     const isBuildKitBuildValue = tl.getVariable("DOCKER_BUILDKIT");
     return isBuildKitBuildValue && Number(isBuildKitBuildValue) == 1;
+}
+
+/**
+ * Neutralizes logging-command markers in a complete string of Docker output.
+ *
+ * Retained as a named export because callers outside this package use it; the
+ * marker logic itself lives in azure-pipelines-task-lib so that this package
+ * never maintains its own copy of the agent's command syntax.
+ */
+export function sanitizeDockerOutput(data: string): string {
+    return sanitizeVsoCommandMarkers(data);
+}
+
+// ToolRunner owns the stateful filter lifecycle and finalizes it when the
+// child process exits, including when the final output has no newline.
+export function createSanitizedExecOptions(): tr.IExecOptions {
+    return {
+        externalOutput: createDockerExecSyncOutputOptions(tl.getPipelineFeature(DOCKER_ERRLINE_SANITIZATION_PIPELINE_FEATURE))
+    };
 }

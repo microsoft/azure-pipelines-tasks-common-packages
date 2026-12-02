@@ -4,22 +4,23 @@ import { join } from 'path';
 import { MockTestRunner } from 'azure-pipelines-task-lib/mock-test';
 import { existsSync } from 'fs';
 
-export function OpenSSLCheck() {
+export function OpenSSLCheck(defaultTimeout = 2000) {
     if (process.platform !== 'win32') {
         console.log('Skipping OpenSSL tests on non-Windows platform');
         return;
     }
 
     [{
-        openSSLVersion: '3.4.0',
+        openSSLVersion: '3.5.8',
         featureFlagValue: false
     }, {
-        openSSLVersion: '3.4.2',
+        openSSLVersion: '3.5.9',
         featureFlagValue: true
     }].forEach(({ openSSLVersion, featureFlagValue }) => {
-        it(`azure-arm-rest check openssl path openssl${openSSLVersion}`, (done: Mocha.Done) => {
+        it(`azure-arm-rest check openssl path openssl${openSSLVersion}`, function (done: Mocha.Done) {
+            this.timeout(defaultTimeout);
             process.env['SYSTEM_DEBUG'] = 'true';
-            process.env['DISTRIBUTEDTASK_TASKS_USEOPENSSLV3_4_2INAZUREARMREST'] = featureFlagValue.toString();
+            process.env['DISTRIBUTEDTASK_TASKS_USELATESTOPENSSLINAZUREARMREST'] = featureFlagValue.toString();
 
             const tr = new MockTestRunner(join(__dirname, 'azure-cli-openssl-tests.js'));
             const openSSLRelativePath = join(`openssl${openSSLVersion}`, 'openssl.exe');

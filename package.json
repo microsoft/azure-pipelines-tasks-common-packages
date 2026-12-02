@@ -5,8 +5,10 @@
   "main": "make.js",
   "scripts": {
     "build": "npm install && cd common-npm-packages/build-scripts && npm install && cd ../.. && node make.js --build",
+    "build:ci": "node make.js --build --ci",
     "test": "node make.js --test",
-    "publish": "node publish.js"
+    "test:ci": "node make.js --test --ci",
+    "create-releases": "node publish.js"
   },
   "repository": {
     "type": "git",
@@ -26,8 +28,8 @@
     "@types/mocha": "^10.0.10",
     "@types/node": "^16.18.126",
     "@types/shelljs": "^0.8.5",
-    "mocha": "^10.5.1",
-    "mocha-junit-reporter": "^2.2.0",
+    "mocha": "^10.8.2",
+    "mocha-junit-reporter": "^2.2.1",
     "nyc": "^17.0.0",
     "typescript": "^5.8.3"
   },
@@ -35,5 +37,12 @@
     "@octokit/rest": "^22.0.0",
     "minimist": "^1.2.6",
     "shelljs": "^0.8.5"
+  },
+  "overrides": {
+    "serialize-javascript": "^7.0.5",
+    "brace-expansion@1.x": { ".": "^1.1.21" },
+    "brace-expansion@2.x": { ".": "^2.1.7" },
+    "js-yaml@3.x": { ".": "^3.15.2" },
+    "js-yaml@4.x": { ".": "^4.3.2" }
   }
 }

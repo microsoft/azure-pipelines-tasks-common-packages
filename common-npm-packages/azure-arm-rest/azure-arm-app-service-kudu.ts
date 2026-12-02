@@ -15,9 +15,13 @@ export class KuduServiceManagementClient {
     private _authHeader: string;
     private _cookie: string[] = undefined;
 
-    constructor(scmUri: string, authHeader: string) {
+    constructor(scmUri: string, authHeader: string, cookie?: string[]) {
         this._authHeader = authHeader;
         this._scmUri = scmUri;
+        if (cookie) {
+            this._cookie = cookie;
+            tl.debug(`initialized with affinity cookie ${JSON.stringify(this._cookie)}`);
+        }
     }
 
     public async beginRequest(request: webClient.WebRequest, reqOptions?: webClient.WebRequestOptions, contentType?: string): Promise<webClient.WebResponse> {
@@ -38,6 +42,7 @@ export class KuduServiceManagementClient {
         while(retryCount >= 0) {
             try {
                 let httpResponse = await webClient.sendRequest(request, reqOptions);
+                // Capture cookie from response if not already set
                 if (httpResponse.headers['set-cookie'] && !this._cookie) {
                     this._cookie = httpResponse.headers['set-cookie'];
                     tl.debug(`loaded affinity cookie ${JSON.stringify(this._cookie)}`);
@@ -82,8 +87,8 @@ export class KuduServiceManagementClient {
 export class Kudu {
     public client: KuduServiceManagementClient;
 
-    constructor(scmUri: string, authHeader: string) {
-        this.client = new KuduServiceManagementClient(scmUri, authHeader);
+    constructor(scmUri: string, authHeader: string, cookie?: string[]) {
+        this.client = new KuduServiceManagementClient(scmUri, authHeader, cookie);
     }
 
     public async updateDeployment(requestBody: any): Promise<string> {
@@ -758,4 +763,238 @@ export class Kudu {
             });
         });
     }
+
+    /**
+     * Warms up the Kudu service using the dedicated warmup endpoint.
+     * Uses /api/deployments?warmup=true with retry logic.
+     */
+    public async warmup(): Promise<void> {
+        var httpRequest = new webClient.WebRequest();
+        httpRequest.method = 'GET';
+        httpRequest.uri = this.client.getRequestUri(`/api/deployments`, ['warmup=true']);
+
+        const maxRetries = 2;
+
+        for (let attempt = 1; attempt <= maxRetries; attempt++) {
+            try {
+                tl.debug(`Kudu warmup attempt ${attempt}/${maxRetries}`);
+                var reqOptions: webClient.WebRequestOptions = {
+                    retriableErrorCodes: ["ETIMEDOUT"],
+                    retriableStatusCodes: [503],
+                    retryCount: 0, // No retries within this call, as we are already retrying the entire warmup call
+                    retryIntervalInSeconds: 5,
+                    retryRequestTimedout: true
+                };
+                var response = await this.client.beginRequest(httpRequest, reqOptions);
+
+                if (response.statusCode >= 200 && response.statusCode < 300) {
+                    tl.debug('Kudu warmup successful');
+                    return;
+                }
+
+                tl.debug(`Kudu warmup returned status ${response.statusCode}`);
+            } catch (error) {
+                tl.debug(`Kudu warmup attempt ${attempt} failed: ${error}`);
+            }
+        }
+
+        tl.debug('Kudu warmup failed after all retries, proceeding without warmup');
+    }
+}
+
+// Fix for MSRC 125166 / ICM 31000000654080.
+//
+// Consuming tasks (AzureRmWebAppDeployment, AzureWebApp, AzureFunctionApp and their container
+// variants) echo remote, cross-trust-boundary content fetched via Kudu.getFileContent /
+// Kudu.getDeploymentLogs (Kudu/Oryx deployment build logs, post-deployment script stdout/stderr)
+// verbatim via console.log() before printing. The Azure Pipelines agent scans ALL task stdout
+// for the literal sequence "##vso[" and executes any matching logging command it finds,
+// regardless of which line of code produced it. Because the Oryx build log is populated by
+// whatever the application's build (e.g. npm install -> postinstall) prints - content that may
+// be authored by a lower-trust party than the pipeline definition (external contributors,
+// transitive npm dependencies) - an attacker who only controls the app SOURCE can get arbitrary
+// ##vso commands (task.setvariable, task.setsecret, task.setendpoint, ...) executed at full
+// pipeline/agent trust, without ever touching the pipeline YAML.
+//
+// IMPORTANT: this helper is intentionally NOT applied inside Kudu.getFileContent /
+// Kudu.getDeploymentLogs themselves. Those methods are generic file/log fetchers reused by
+// callers for non-print, data-purpose reads too (e.g. manifest file contents, active deployment
+// IDs compared for equality, script return codes compared to '0'). Mutating the returned string
+// at that layer would risk corrupting those comparisons/parses. Sanitization must be applied by
+// each caller only at the point where fetched content is about to be printed to the console.
+// It is kept in this file (rather than a separate module) so it stays co-located with the Kudu
+// class whose output it exists to sanitize.
+//
+// Enforcement rollout is gated behind a pipeline feature (checked via tl.getPipelineFeature,
+// which reads the "DistributedTask.Tasks.<name>" pipeline variable) - tl.getBoolFeatureFlag is
+// deprecated in favor of tl.getPipelineFeature and is intentionally not used here:
+//   EnableKuduLogVsoCommandSanitization -> ENFORCE: neutralize the "##vso[" trigger sequence
+//                                          before printing, so the content can no longer be
+//                                          parsed as a logging command by the agent.
+//
+// Detection telemetry is NOT feature-gated: whenever a ##vso[...] command is detected in
+// remote log content, it is always reported via telemetry.publish (regardless of the feature
+// above), so real-world impact/prevalence can be measured before and after enforcement ramps.
+// This is safe to always emit unconditionally because the telemetry payload itself is fully
+// controlled by this code (fixed keys, command names extracted from a bounded regex) - it is
+// not remote/attacker content.
+//
+// If no ##vso[...] pattern is present in the text, this is a no-op (no telemetry emitted for
+// clean logs).
+
+// Used only to decide whether there is anything to do at all (telemetry and/or enforcement).
+// Intentionally NOT restricted to any command-name charset, so the kill switch below does not
+// depend on the agent's current command-name parsing rules - any "##vso[" occurrence is treated
+// as something to neutralize when enforcement is on.
+const VSO_COMMAND_PRESENCE_REGEX = /##vso\[/i;
+
+// Used only to name detected commands for telemetry. This charset is a best-effort label and
+// intentionally must NOT be used to decide whether enforcement/telemetry should run - see
+// VSO_COMMAND_PRESENCE_REGEX above for that gate.
+const VSO_COMMAND_NAME_REGEX = /##vso\[([a-zA-Z0-9_.]+)/gi;
+const KUDU_LOG_SANITIZER_TELEMETRY_AREA = 'TaskHub';
+const KUDU_LOG_SANITIZER_ENFORCE_PIPELINE_FEATURE = 'EnableKuduLogVsoCommandSanitization';
+
+// Whitelist-aware neutralization (aligns with azure-pipelines-tasks PR #22451 for AzureFileCopy).
+// The set of logging commands that must NOT be neutralized is delivered by the server as the
+// read-only pipeline variable 'agent.allowedLoggingCommands', surfaced on the agent as the
+// environment variable AGENT_ALLOWEDLOGGINGCOMMANDS (comma-separated, case-insensitive).
+//   - whitelist empty/unset   -> escape nothing; every "##vso[" command is allowed through
+//                                (consistent with AzureFileCopy #22451 feature-off semantics).
+//   - command NOT whitelisted -> its "##vso[" prefix is escaped to "##_vso[" so the agent does
+//                                not execute it (the line is still printed as readable text).
+//   - command whitelisted     -> left unchanged so legitimate usage keeps working.
+// This whitelist only ever narrows the set of "##vso[" commands that get escaped; it is consulted
+// only when enforcement (EnableKuduLogVsoCommandSanitization) is on. Leading "##[" sequences are
+// never modified.
+const KUDU_LOG_SANITIZER_ALLOWED_COMMANDS_ENV_VAR = 'AGENT_ALLOWEDLOGGINGCOMMANDS';
+
+// Captures the command name after "##vso[" so it can be tested against the whitelist. The charset
+// matches VSO_COMMAND_NAME_REGEX; a "##vso[" with no following name yields an empty capture which
+// is never whitelisted (and is therefore escaped when a whitelist is present).
+const VSO_COMMAND_REPLACE_REGEX = /##vso\[([a-zA-Z0-9_.]*)/gi;
+
+// Parses AGENT_ALLOWEDLOGGINGCOMMANDS into a case-insensitive (lower-cased) set of command names.
+// Returns an empty set when the variable is unset/blank, which callers treat as "allow all".
+function getAllowedLoggingCommands(): Set<string> {
+    const allowed = new Set<string>();
+    const raw = process.env[KUDU_LOG_SANITIZER_ALLOWED_COMMANDS_ENV_VAR];
+    if (!raw || !raw.trim()) {
+        return allowed;
+    }
+    for (const command of raw.split(',')) {
+        const trimmed = command.trim().toLowerCase();
+        if (trimmed) {
+            allowed.add(trimmed);
+        }
+    }
+    return allowed;
+}
+
+// For telemetry naming only - see comment on VSO_COMMAND_NAME_REGEX above.
+function findVsoCommands(text: string): string[] {
+    const found = new Set<string>();
+    let match: RegExpExecArray | null;
+    const regex = new RegExp(VSO_COMMAND_NAME_REGEX);
+    while ((match = regex.exec(text)) !== null) {
+        found.add(match[1].toLowerCase());
+    }
+    return Array.from(found);
+}
+
+// Emits telemetry using the same "##vso[telemetry.publish ...]" channel as
+// azure-pipelines-tasks-utility-common/telemetry, without adding a new dependency to this
+// package for a small, self-issued payload.
+//
+// The payload distinguishes "actively protecting" from an "allow-all no-op" so the rollout
+// signal is not ambiguous when the feature is on (see PR #659 review):
+//   - enforced         : whether the EnableKuduLogVsoCommandSanitization feature is on.
+//   - allowlistPresent : whether a non-empty agent.allowedLoggingCommands allow-list was
+//                        configured. When the feature is on but this is false, "##vso[" commands
+//                        are allowed through (nothing is neutralized).
+//   - escapedCount     : how many sequences were actually neutralized on this call. This is the
+//                        ground-truth "protection was applied" signal - enforced && escapedCount==0
+//                        means the run was an allow-all no-op that changed nothing.
+function emitKuduLogSanitizerDetectionTelemetry(feature: string, enforced: boolean, allowlistPresent: boolean, escapedCount: number, commands: string[]): void {
+    try {
+        const payload = {
+            event: enforced ? 'KuduLogVsoCommandsSanitized' : 'KuduLogVsoCommandsDetected',
+            enforced: enforced,
+            allowlistPresent: allowlistPresent,
+            escapedCount: escapedCount,
+            commandCount: commands.length,
+            commands: commands.join(',')
+        };
+        console.log(`##vso[telemetry.publish area=${KUDU_LOG_SANITIZER_TELEMETRY_AREA};feature=${feature}]${JSON.stringify(payload)}`);
+    } catch (err) {
+        tl.debug(`sanitizeKuduLogForConsole: failed to emit telemetry: ${err}`);
+    }
+}
+
+/**
+ * Pipeline-feature gated sanitizer for remote Kudu/Oryx log content, to be called by task code
+ * immediately before printing content obtained from Kudu.getFileContent / Kudu.getDeploymentLogs
+ * (see the comment above for the full rationale and feature name).
+ *
+ * @param text the raw remote log content about to be printed to the console.
+ * @param telemetryFeature the `feature` value to tag emitted telemetry with - callers should
+ *        pass a value identifying their own task (e.g. 'AzureRmWebAppDeployment',
+ *        'AzureFunctionApp') so telemetry can be attributed correctly.
+ *
+ * - Detection telemetry always runs: if `text` contains any ##vso[...] command sequence, it is
+ *   always reported via telemetry.publish, regardless of the pipeline feature state.
+ * - EnableKuduLogVsoCommandSanitization off (default today): text is returned completely
+ *   unmodified - telemetry-only, zero behavior change for customers.
+ * - EnableKuduLogVsoCommandSanitization on: enforce, but whitelist-aware. "##vso[" commands are
+ *   neutralized only when they are NOT on the allow-list delivered via AGENT_ALLOWEDLOGGINGCOMMANDS
+ *   (agent.allowedLoggingCommands); when the allow-list is empty/unset, no "##vso[" command is
+ *   neutralized (allow all). Leading "##[" sequences are never modified.
+ * - The emitted telemetry carries `enforced`, `allowlistPresent` and `escapedCount` so the rollout
+ *   signal can tell "actively protecting" (escapedCount > 0) apart from an allow-all no-op
+ *   (enforced but escapedCount == 0).
+ */
+export function sanitizeKuduLogForConsole(text: string, telemetryFeature: string): string {
+    if (!text || !VSO_COMMAND_PRESENCE_REGEX.test(text)) {
+        return text;
+    }
+
+    const activate = tl.getPipelineFeature(KUDU_LOG_SANITIZER_ENFORCE_PIPELINE_FEATURE);
+
+    // Command names are extracted purely for telemetry labeling - see comment on
+    // VSO_COMMAND_NAME_REGEX/findVsoCommands above. Whether we got here (and whether we
+    // enforce below) is decided solely by VSO_COMMAND_PRESENCE_REGEX.
+    const detectedCommands = findVsoCommands(text);
+
+    if (!activate) {
+        // Telemetry-only: report the detection above, but do not touch the text that gets
+        // printed. Nothing is escaped and the allow-list is irrelevant in this mode.
+        emitKuduLogSanitizerDetectionTelemetry(telemetryFeature, false, false, 0, detectedCommands);
+        return text;
+    }
+
+    // Enforcing. Count how many sequences are actually neutralized so the telemetry can
+    // distinguish "actively protecting" from an allow-all no-op (see PR #659 review): an empty
+    // allow-list lets every "##vso[" command through, so nothing is escaped.
+    const allowedCommands = getAllowedLoggingCommands();
+    const allowlistPresent = allowedCommands.size > 0;
+    let escapedCount = 0;
+
+    let sanitized = text;
+
+    if (allowlistPresent) {
+        // Escape only "##vso[" commands whose name is not on the whitelist; leave whitelisted
+        // commands (and their surrounding text) untouched.
+        sanitized = sanitized.replace(VSO_COMMAND_REPLACE_REGEX, (fullMatch: string, command: string) => {
+            if (allowedCommands.has(command.toLowerCase())) {
+                return fullMatch;
+            }
+            escapedCount++;
+            return '##_vso[' + command;
+        });
+    }
+    // else: empty/unset whitelist -> allow all "##vso[" commands (consistent with AzureFileCopy
+    // #22451), so nothing is escaped.
+
+    emitKuduLogSanitizerDetectionTelemetry(telemetryFeature, true, allowlistPresent, escapedCount, detectedCommands);
+    return sanitized;
 }

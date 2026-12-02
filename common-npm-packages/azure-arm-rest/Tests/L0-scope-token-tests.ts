@@ -1,0 +1,226 @@
+import assert = require("assert");
+import * as ttm from 'azure-pipelines-task-lib/mock-test';
+import * as path from 'path';
+import { execFileSync } from 'child_process';
+
+export function ScopeTokenTests(defaultTimeout = 2000) {
+    for (const runtime of [10, 16, 20, 22, 24]) {
+        for (const feature of ["undefined", "false", "true"]) {
+            it(`selects a compatible scoped-token client for simulated Node ${runtime}, feature ${feature}`, function () {
+                this.timeout(defaultTimeout);
+                const output = execFileSync(process.execPath, [
+                    path.join(__dirname, "scope-token-runtime-tests.js"), String(runtime), feature
+                ], { encoding: "utf8", timeout: defaultTimeout });
+                assert(output.includes("RUNTIME_SCOPE_TEST_PASSED"));
+            });
+
+        }
+    }
+
+    for (const runtime of [10, 16, 20]) {
+        for (const feature of ["undefined", "false", "true"]) {
+            it(`refreshes scoped WIF assertions on Node ${runtime}, feature ${feature}`, function () {
+                this.timeout(defaultTimeout);
+                const output = execFileSync(process.execPath, [
+                    path.join(__dirname, "scope-token-runtime-tests.js"), String(runtime), feature, "refresh", "WorkloadIdentityFederation"
+                ], { encoding: "utf8", timeout: defaultTimeout });
+                assert(output.includes("RUNTIME_SCOPE_TEST_PASSED"));
+            });
+
+            // MSAL v1 resolves its authority over the network before calling the IMDS provider,
+            // so offline managed identity coverage uses the MSAL v3 runtimes.
+            if (runtime < 16) {
+                continue;
+            }
+
+            it(`preserves scoped managed identity selection on Node ${runtime}, feature ${feature}`, function () {
+                this.timeout(defaultTimeout);
+                const output = execFileSync(process.execPath, [
+                    path.join(__dirname, "scope-token-runtime-tests.js"), String(runtime), feature,
+                    "msi", "ManagedServiceIdentity", "MOCK_USER_ASSIGNED_CLIENT"
+                ], { encoding: "utf8", timeout: defaultTimeout });
+                assert(output.includes("RUNTIME_SCOPE_TEST_PASSED"));
+            });
+        }
+
+        it(`does not fall back to ARM after scoped MSAL failure on Node ${runtime}`, function () {
+            this.timeout(defaultTimeout);
+            const output = execFileSync(process.execPath, [
+                path.join(__dirname, "scope-token-runtime-tests.js"), String(runtime), "true", "failure"
+            ], { encoding: "utf8", timeout: defaultTimeout });
+            assert(output.includes("RUNTIME_SCOPE_TEST_PASSED"));
+        });
+
+        it(`reports scoped WIF assertion failures without MSAL retries on Node ${runtime}`, function () {
+            this.timeout(defaultTimeout);
+            const output = execFileSync(process.execPath, [
+                path.join(__dirname, "scope-token-runtime-tests.js"), String(runtime), "true", "oidc-failure", "WorkloadIdentityFederation"
+            ], { encoding: "utf8", timeout: defaultTimeout });
+            assert(output.includes("RUNTIME_SCOPE_TEST_PASSED"));
+        });
+    }
+
+    it('acquireTokenForScope honors scoped-token behavior and feature gating', function (done: Mocha.Done) {
+        this.timeout(defaultTimeout);
+        let tp = path.join(__dirname, 'scope-token-tests.js');
+        let tr: ttm.MockTestRunner = new ttm.MockTestRunner(tp);
+        tr.nodePath = process.execPath;
+
+        tr.runAsync()
+            .then(() => {
+                assert(tr.succeeded, "scope-token-tests should have passed but failed.");
+
+                console.log("\tvalidating scoped token success");
+                scopedTokenSuccess(tr);
+                console.log("\tvalidating authenticated proxy options");
+                authenticatedProxyOptions(tr);
+                console.log("\tvalidating proxy options reach credential constructors");
+                credentialConstructorsReceiveProxyOptions(tr);
+                console.log("\tvalidating proxy default ports");
+                proxyDefaultPorts(tr);
+                console.log("\tvalidating bypassed proxy options");
+                bypassedProxyOptions(tr);
+                console.log("\tvalidating no-proxy options");
+                noProxyOptions(tr);
+                console.log("\tvalidating flag-off proxy behavior");
+                featureDisabledDoesNotReadProxy(tr);
+                console.log("\tvalidating scoped token success on Node <16 (MSAL path)");
+                scopedTokenSuccessOnLegacyNode(tr);
+                console.log("\tvalidating Managed Identity scope resource selection");
+                managedIdentityScopeResource(tr);
+                assert(tr.stdOutContained("MSI_SCOPED_CLIENT_ID: preserved"),
+                    "Scoped managed identity must retain the configured user-assigned client ID");
+                console.log("\tvalidating Managed Identity legacy resource when feature is disabled");
+                managedIdentityLegacyResourceWhenFeatureDisabled(tr);
+                console.log("\tvalidating federated token file cleanup");
+                federatedTokenFileCleanup(tr);
+                console.log("\tvalidating unknown Kudu auth mode");
+                unknownKuduAuthMode(tr);
+                console.log("\tvalidating Kudu auth telemetry is disabled with the feature");
+                kuduAuthModeFeatureDisabled(tr);
+                console.log("\tvalidating fallback when the feature is disabled");
+                fallbackWhenFeatureDisabled(tr);
+                console.log("\tvalidating fallback (with warning) when the scope is unmapped");
+                fallbackWhenScopeUnmapped(tr);
+                console.log("\tvalidating scoped token acquisition failure");
+                scopedTokenFailure(tr);
+
+                done();
+            })
+            .catch((error) => {
+                console.log(tr.stdout);
+                console.log(tr.stderr);
+                done(error);
+            });
+    });
+}
+
+function authenticatedProxyOptions(tr: ttm.MockTestRunner) {
+    assert(tr.stdOutContained('AUTHENTICATED_PROXY_OPTIONS: applied'),
+        'Should pass the authenticated agent proxy to Azure Identity');
+}
+
+function credentialConstructorsReceiveProxyOptions(tr: ttm.MockTestRunner) {
+    assert(tr.stdOutContained('PROXY_CONSTRUCTOR_OPTIONS: applied'),
+        'Should pass proxy options to WIF and SPN Azure Identity constructors');
+}
+
+function proxyDefaultPorts(tr: ttm.MockTestRunner) {
+    assert(tr.stdOutContained('PROXY_DEFAULT_PORTS: http=80 https=443'),
+        'Should select protocol-appropriate ports when the proxy URL omits one');
+}
+
+function bypassedProxyOptions(tr: ttm.MockTestRunner) {
+    assert(tr.stdOutContained('BYPASSED_PROXY_OPTIONS: omitted'),
+        'Should omit Azure Identity proxy options when the authority is bypassed');
+}
+
+function noProxyOptions(tr: ttm.MockTestRunner) {
+    assert(tr.stdOutContained('NO_PROXY_OPTIONS: omitted'),
+        'Should omit Azure Identity proxy options when no agent proxy is configured');
+}
+
+function featureDisabledDoesNotReadProxy(tr: ttm.MockTestRunner) {
+    assert(tr.stdOutContained('FEATURE_DISABLED_PROXY_READ: false'),
+        'Flag-off behavior should not read Azure Identity proxy configuration');
+}
+
+function scopedTokenSuccess(tr: ttm.MockTestRunner) {
+    assert(tr.stdOutContained('SCOPED_TOKEN: DUMMY_APPSERVICE_TOKEN'),
+        'Should have returned the App Service-audience token when the scope is mapped');
+    assert(tr.stdOutContained('"requestedAudience":"AppService"'),
+        'Scoped telemetry should record the App Service audience');
+    assert(tr.stdOutContained('"outcome":"scoped"'),
+        'Should have emitted telemetry with outcome scoped');
+}
+
+function scopedTokenSuccessOnLegacyNode(tr: ttm.MockTestRunner) {
+    assert(tr.stdOutContained('SCOPED_TOKEN_LEGACY_NODE: DUMMY_APPSERVICE_TOKEN_VIA_MSAL'),
+        'Should have returned the App Service-audience token via MSAL when @azure/identity is unavailable (Node <16)');
+    assert(tr.stdOutContained('using MSAL to acquire scoped token instead of @azure/identity'),
+        'Should have logged that MSAL is used instead of @azure/identity');
+}
+
+function managedIdentityScopeResource(tr: ttm.MockTestRunner) {
+    assert(tr.stdOutContained('MSI_SCOPE_RESOURCE: https://appservice'),
+        'Managed Identity should request the App Service resource for an App Service scope');
+}
+
+function managedIdentityLegacyResourceWhenFeatureDisabled(tr: ttm.MockTestRunner) {
+    assert(tr.stdOutContained('MSI_FEATURE_DISABLED_RESOURCE: https://management.azure.com/'),
+        'Managed Identity should preserve the ARM resource when the feature is disabled');
+}
+
+function federatedTokenFileCleanup(tr: ttm.MockTestRunner) {
+    assert(tr.stdOutContained('FEDERATED_TOKEN_CLEANUP_TEST: completed'),
+        'Federated token file cleanup test should have completed');
+    assert(tr.stdOutContained('feature=FederatedTokenFileCleanup]{"outcome":"deleted"}'),
+        'Successful federated token file cleanup should emit telemetry');
+    assert(tr.stdOutContained('feature=FederatedTokenFileCleanup]{"outcome":"error"}'),
+        'Failed federated token file cleanup should emit telemetry');
+}
+
+function unknownKuduAuthMode(tr: ttm.MockTestRunner) {
+    assert(tr.stdOutContained('KUDU_AUTH_UNKNOWN: emitted'),
+        'Unknown Kudu auth mode test should have completed');
+    assert(tr.stdOutContained('"authMode":"unknown"'),
+        'Missing scope metadata should be classified as unknown');
+}
+
+function kuduAuthModeFeatureDisabled(tr: ttm.MockTestRunner) {
+    assert(tr.stdOutContained('KUDU_AUTH_DISABLED_TELEMETRY: false'),
+        'Should not emit KuduAuthMode telemetry when the feature is disabled');
+}
+
+// Feature disabled: returns the ARM-audience token and emits no new scope-token telemetry.
+function fallbackWhenFeatureDisabled(tr: ttm.MockTestRunner) {
+    assert(tr.stdOutContained('FALLBACK_DISABLED_TOKEN: DUMMY_ACCESS_TOKEN'),
+        'Should have returned the ARM-audience token when the feature is disabled');
+    assert(tr.stdOutContained('FALLBACK_DISABLED_TELEMETRY: false'),
+        'Should not emit KuduScopeLevelToken telemetry when the feature is disabled');
+}
+
+// Feature enabled but no scope mapped: warns, then returns the ARM-audience token, outcome "fallbackUnmapped".
+function fallbackWhenScopeUnmapped(tr: ttm.MockTestRunner) {
+    assert(tr.stdOutContained('FALLBACK_UNMAPPED_TOKEN: DUMMY_ACCESS_TOKEN'),
+        'Should have returned the ARM-audience token when the scope is unmapped');
+    assert(tr.stdOutContained('falling back to an ARM-audience token'),
+        'Should have warned when the feature is enabled but the scope is unmapped');
+    assert(tr.stdOutContained('"outcome":"fallbackUnmapped"'),
+        'Should have emitted telemetry with outcome fallbackUnmapped');
+    assert(tr.stdOutContained('"requestedAudience":"ARM"'),
+        'Fallback telemetry should record the ARM audience');
+}
+
+function scopedTokenFailure(tr: ttm.MockTestRunner) {
+    assert(tr.stdOutContained('SCOPED_TOKEN_ERROR:'),
+        'Should have surfaced the scoped token acquisition failure');
+    assert(tr.stdOutContained('Status code: AuthenticationRequiredError, status message: network_error'),
+        'Should preserve Azure Identity error details instead of reporting undefined values');
+    assert(!tr.stdOutContained('Status code: undefined, status message: undefined'),
+        'Should not discard Azure Identity error details');
+    assert(tr.stdOutContained('"requestedAudience":"None"'),
+        'Failure telemetry should not report an ARM audience');
+    assert(tr.stdOutContained('"outcome":"error"'),
+        'Should have emitted telemetry with outcome error');
+}

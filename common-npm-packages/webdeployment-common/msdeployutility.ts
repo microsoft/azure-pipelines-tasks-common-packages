@@ -1,11 +1,41 @@
 import tl = require('azure-pipelines-task-lib/task');
 import fs = require('fs');
 import path = require('path');
+import { spawnSync } from 'child_process';
 import { Package } from './packageUtility';
 import * as winreg from 'winreg';
 import * as semver from 'semver';
 
 export const ERROR_FILE_NAME = "error.txt";
+
+const UNSAFE_CHARACTER_PATTERN = /["'`\r\n]/;
+
+function validateNoUnsafeCharacters(value: string, argumentName: string, allowBackticks: boolean = false): void {
+    const unsafeCharacterPattern = allowBackticks ? /["'\r\n]/ : UNSAFE_CHARACTER_PATTERN;
+    if (value && unsafeCharacterPattern.test(value)) {
+        throw new Error(`Invalid character in ${argumentName}: quotes and newlines are not allowed.`);
+    }
+}
+
+export function getSpaceSafeToolPath(toolPath: string): string {
+    if (!toolPath || toolPath.indexOf(' ') === -1) {
+        return toolPath;
+    }
+    try {
+        validateNoUnsafeCharacters(toolPath, 'toolPath');
+        const result = spawnSync('cmd.exe', ['/c', 'for %A in ("' + toolPath + '") do @echo %~sA'], { encoding: 'utf8', windowsVerbatimArguments: true });
+        const output = result.status === 0 ? result.stdout : '';
+        const shortPath = output && output.trim();
+        if (shortPath && shortPath.indexOf(' ') === -1 && fs.existsSync(shortPath)) {
+            return shortPath;
+        }
+        tl.debug(`Unable to resolve a space-free short path for '${toolPath}'; falling back to original path.`);
+    } catch (err) {
+        tl.debug(`Failed to resolve short path for '${toolPath}': ${err}`);
+    }
+    return toolPath;
+}
+
 /**
  * Constructs argument for MSDeploy command
  * 
@@ -28,6 +58,29 @@ export function getMSDeployCmdArgs(webAppPackage: string, webAppName: string, pr
                              removeAdditionalFilesFlag: boolean, excludeFilesFromAppDataFlag: boolean, takeAppOfflineFlag: boolean,
                              virtualApplication: string, setParametersFile: string, additionalArguments: string, isParamFilePresentInPacakge: boolean,
                              isFolderBasedDeployment: boolean, useWebDeploy: boolean, authType?: string) : string {
+
+    const secureInvocationEnabled = tl.getPipelineFeature('SecureMSDeployCommandExecution');
+    // Depends on SecureMSDeployCommandExecution; see the README rollout matrix.
+    const compatibilityFixEnabled = secureInvocationEnabled &&
+        tl.getPipelineFeature('WebDeploymentCompatibilityFixEnabled');
+    if (secureInvocationEnabled) {
+        validateNoUnsafeCharacters(webAppPackage, 'package path', compatibilityFixEnabled);
+        validateNoUnsafeCharacters(webAppName, 'web app name', compatibilityFixEnabled);
+        validateNoUnsafeCharacters(virtualApplication, 'virtual application', compatibilityFixEnabled);
+        validateNoUnsafeCharacters(setParametersFile, 'set parameters file path', compatibilityFixEnabled);
+        if (compatibilityFixEnabled) {
+            validateNoUnsafeCharacters(authType, 'authentication type', true);
+            additionalArguments = additionalArguments ? additionalArguments.trim() : additionalArguments;
+            if (additionalArguments && /[\r\n]/.test(additionalArguments)) {
+                throw new Error('Invalid character in additional arguments: newlines are not allowed.');
+            }
+        }
+        if (profile != null) {
+            validateNoUnsafeCharacters(profile.publishUrl, 'publish URL', compatibilityFixEnabled);
+            validateNoUnsafeCharacters(profile.userName, 'user name', compatibilityFixEnabled);
+            validateNoUnsafeCharacters(profile.userPWD, 'password', compatibilityFixEnabled);
+        }
+    }
 
     var msDeployCmdArgs: string = " -verb:sync";
 
@@ -76,7 +129,9 @@ export function getMSDeployCmdArgs(webAppPackage: string, webAppName: string, pr
 
     if(useWebDeploy) {
         if(setParametersFile) {
-            msDeployCmdArgs += " -setParamFile=" + setParametersFile + " ";
+            msDeployCmdArgs += compatibilityFixEnabled
+                ? " -setParamFile=" + escapeArg('"' + setParametersFile + '"') + " "
+                : " -setParamFile=" + setParametersFile + " ";
         }
 
         if(excludeFilesFromAppDataFlag) {
@@ -84,7 +139,7 @@ export function getMSDeployCmdArgs(webAppPackage: string, webAppName: string, pr
         }
     }
 
-    additionalArguments = additionalArguments ? escapeQuotes(additionalArguments) : ' ';
+    additionalArguments = additionalArguments ? escapeQuotes(additionalArguments, !compatibilityFixEnabled) : ' ';
     msDeployCmdArgs += ' ' + additionalArguments;
 
     if(!(removeAdditionalFilesFlag && useWebDeploy)) {
@@ -96,7 +151,12 @@ export function getMSDeployCmdArgs(webAppPackage: string, webAppName: string, pr
         var userAgent = tl.getVariable("AZURE_HTTP_USER_AGENT");
         if(userAgent)
         {
-            msDeployCmdArgs += ' -userAgent:' + userAgent;
+            if (compatibilityFixEnabled) {
+                validateNoUnsafeCharacters(userAgent, 'user agent', true);
+                msDeployCmdArgs += ' -userAgent:' + escapeArg('"' + userAgent + '"');
+            } else {
+                msDeployCmdArgs += ' -userAgent:' + userAgent;
+            }
         }
     }
 
@@ -108,12 +168,12 @@ export function getMSDeployCmdArgs(webAppPackage: string, webAppName: string, pr
 /**
  * Escapes quotes in a string to ensure proper command-line parsing.
  * @param {string} additionalArguments - The string to format.
+ * @param {boolean} logArguments - Whether argument values are included in debug logs.
  * @returns {string} The formatted string with escaped quotes.
  */
-function escapeQuotes(additionalArguments: string): string {
+function escapeQuotes(additionalArguments: string, logArguments: boolean = true): string {
     const parsedArgs = parseAdditionalArguments(additionalArguments);
     const separator = ",";
-    let commaSeperatedCSEnabled = tl.getPipelineFeature('CommaSeperatedConnectionString');
     const formattedArgs = parsedArgs.map(function (arg) {
         let formattedArg = '';
         let equalsSignEncountered = false;
@@ -121,10 +181,11 @@ function escapeQuotes(additionalArguments: string): string {
             const char = arg.charAt(i);
             var connectionStringCheck = new RegExp("\\bdata\\s*source\\s*=", "i");
             let quotedStringCheck = (char == separator && equalsSignEncountered && ((formattedArg.startsWith("'") && formattedArg.endsWith("'")) || (formattedArg.startsWith('"') && formattedArg.endsWith('"'))));
-            let commaSeperatorCheck = commaSeperatedCSEnabled && connectionStringCheck.test(formattedArg) ? quotedStringCheck : (char == separator && equalsSignEncountered);
+            let commaSeperatorCheck = connectionStringCheck.test(formattedArg) ? quotedStringCheck : (char == separator && equalsSignEncountered);
             if (commaSeperatorCheck) {
-                let commaSeperatedCSEnabledTelemetry = ' {"CommaSeperatedConnectionStringFeatureFlagEnabled":"' + commaSeperatedCSEnabled + '"connectionStringCheck":"' + connectionStringCheck.test(formattedArg) + '"}';
-                tl.debug("formattedArg : " + formattedArg + commaSeperatedCSEnabledTelemetry);
+                if (logArguments) {
+                    tl.debug("formattedArg : " + formattedArg + ' {"connectionStringCheck":"' + connectionStringCheck.test(formattedArg) + '"}');
+                }
                 equalsSignEncountered = false;
                 arg = arg.replace(formattedArg, escapeArg(formattedArg));
                 formattedArg = '';

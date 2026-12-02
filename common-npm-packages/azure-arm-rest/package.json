@@ -1,6 +1,6 @@
 {
     "name": "azure-pipelines-tasks-azure-arm-rest",
-    "version": "3.267.1",
+    "version": "3.284.0",
     "description": "Common Lib for Azure ARM REST apis",
     "repository": {
         "type": "git",
@@ -14,28 +14,31 @@
     },
     "homepage": "https://github.com/microsoft/azure-pipelines-tasks-common-packages#readme",
     "dependencies": {
-        "@azure/identity": "^4.2.1",
+        "@azure/identity": "^4.13.1",
         "@types/jsonwebtoken": "^8.5.8",
         "@types/mocha": "^5.2.7",
         "@types/node": "^10.17.0",
         "@types/q": "1.5.4",
         "async-mutex": "^0.4.0",
-        "azure-devops-node-api": "^14.0.1",
-        "azure-pipelines-task-lib": "^4.11.0",
-        "https-proxy-agent": "^4.0.0",
+        "azure-devops-node-api": "^17.0.1",
+        "azure-pipelines-task-lib": "^5.280.3",
+        "https-proxy-agent": "^5.0.1",
         "jsonwebtoken": "^9.0.3",
         "msalv1": "npm:@azure/msal-node@^1.18.4",
         "msalv2": "npm:@azure/msal-node@^2.7.0",
         "msalv3": "npm:@azure/msal-node@^3.5.3",
         "node-fetch": "^2.6.7",
         "q": "1.5.1",
-        "typed-rest-client": "^2.0.1",
+        "typed-rest-client": "^3.1.2",
         "xml2js": "0.6.2"
     },
     "devDependencies": {
         "nock": "^13.5.5",
         "shelljs": "^0.8.5",
         "typescript": "^4.9.5"
+    },
+    "overrides": {
+        "brace-expansion": "^1.1.18"
     },
     "scripts": {
         "build": "node make.js"

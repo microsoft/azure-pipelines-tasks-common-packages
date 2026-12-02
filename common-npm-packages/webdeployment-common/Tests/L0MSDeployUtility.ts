@@ -1,19 +1,14 @@
 import assert = require("assert");
 import sinon = require("sinon");
-import * as tl from "azure-pipelines-task-lib/task"; // Adjust the import path as needed
-import { getMSDeployCmdArgs, getWebDeployErrorCode } from "../msdeployutility";
+import tl = require("azure-pipelines-task-lib/task");
+import fs = require("fs");
+import os = require("os");
+import path = require("path");
+import { getMSDeployCmdArgs, getWebDeployErrorCode, getSpaceSafeToolPath } from "../msdeployutility";
+
+const WebDeploymentCompatibilityFixEnabled = "WebDeploymentCompatibilityFixEnabled";
 
 export function runGetMSDeployCmdArgsTests() {
-    let getPipelineFeatureStub: sinon.SinonStub;
-
-    before(() => {
-        getPipelineFeatureStub = sinon.stub(tl, "getPipelineFeature");
-        getPipelineFeatureStub.withArgs("CommaSeperatedConnectionString").returns(true); // or whatever value you want to mock
-    });
-
-    after(() => {
-        getPipelineFeatureStub.restore();
-    });
     it('Should produce default valid args', () => {
         const profile = createDefaultPublishProfile();
         const args = getMSDeployCmdArgs('package.zip', 'webapp_name', profile, true, false, true, null, null, null, true, false, false);
@@ -84,24 +79,14 @@ export function runGetMSDeployCmdArgsTests() {
 
         checkParametersIfPresent(args, ['-retryAttempts:11', '-retryInterval:5000']);
     });
-    it('Should CSstring encode correctly', () => {
+    it('Should encode connection strings correctly', () => {
         const profile = createDefaultPublishProfile();
-        tl.getPipelineFeature("CommaSeperatedConnectionString");
         const args = getMSDeployCmdArgs('package.zip', 'webapp_name', profile, false, true, true, null, null, '"-retryAttempts:11 -retryInterval:5000 -setParam:name=\'ConnectionString\',value=\'Encrypt=True;TrustServerCertificate=False;Data Source=some-sql-server.database.windows.net,1433;Initial Catalog=some-database;User Id=someuser;Password=somepassword;\'', false, false, true);
         checkParametersIfPresent(args, ['-retryAttempts:11', '-retryInterval:5000', '-setParam:name="\"ConnectionString\"",value="\"Encrypt=True;TrustServerCertificate=False;Data Source=some-sql-server.database.windows.net,1433;Initial Catalog=some-database;User Id=someuser;Password=somepassword;\""']);
         const CSstring = '-setParam:name="\\"ConnectionString\\"",value="\\"Encrypt=True;TrustServerCertificate=False;Data Source=some-sql-server.database.windows.net,1433;Initial Catalog=some-database;User Id=someuser;Password=somepassword;\\""';
         assert.ok(args.includes(CSstring));
     });
-    it('Should CSstring encode in-correctly', () => {
-        getPipelineFeatureStub.withArgs("CommaSeperatedConnectionString").returns(false);
-        const profile = createDefaultPublishProfile();
-        const args = getMSDeployCmdArgs('package.zip', 'webapp_name', profile, false, true, true, null, null, '"-retryAttempts:11 -retryInterval:5000 -setParam:name=\'ConnectionString\',value=\'Encrypt=True;TrustServerCertificate=False;Data Source=some-sql-server.database.windows.net,1433;Initial Catalog=some-database;User Id=someuser;Password=somepassword;\'', false, false, true);
-        const CSstring = '-setParam:name="ConnectionString",value="Encrypt=True;TrustServerCertificate=False;Data Source=some-sql-server.database.windows.net,1433;Initial Catalog=some-database;User Id=someuser;Password=somepassword;"';
-        assert.ok(!args.includes(CSstring));
-        checkParametersIfPresent(args, ['-retryAttempts:11', '-retryInterval:5000', '-setParam:name="\"ConnectionString\"",value="\"Encrypt=True;TrustServerCertificate=False;Data Source=some-sql-server.database.windows.net,1433;Initial Catalog=some-database;User Id=someuser;Password=somepassword;\""']);
-    });
     it('Should encrypt skip directives correctly', () => {
-        getPipelineFeatureStub.withArgs("CommaSeperatedConnectionString").returns(true);
         const profile = createDefaultPublishProfile();
         const args = getMSDeployCmdArgs('package.zip', 'webapp_name', profile, false, true, true, null, null, '-skip:objectName=filePath,absolutePath="\\web\.config"', false, false, true);
         const skipsubstring = '-skip:objectName=filePath,absolutePath="\\"\\web.config\\""';
@@ -109,7 +94,6 @@ export function runGetMSDeployCmdArgsTests() {
         assert.ok(args.includes(skipsubstring));
     });
     it('Should encrypt skip directives in-correctly', () => {
-        getPipelineFeatureStub.withArgs("CommaSeperatedConnectionString").returns(true);
         const profile = createDefaultPublishProfile();
         const args = getMSDeployCmdArgs('package.zip', 'webapp_name', profile, false, true, true, null, null, '"-retryAttempts:11 -retryInterval:5000 -setParam:name=\'ConnectionString\',value=\'Encrypt=True;TrustServerCertificate=False;Data Source=some-sql-server.database.windows.net,1433;Initial Catalog=some-database;User Id=someuser;Password=somepassword;\' -skip:objectName=filePath data source,absolutePath="\\web\.config"', false, false, true);
         assert.ok(!args.includes('-skip:objectName=filePath data source,absolutePath="\\web.config"'));
@@ -153,6 +137,254 @@ export function runGetWebDeployErrorCodeTests(): void {
 
         for (var errorMessage in errorMessages) {
             assert.strictEqual(getWebDeployErrorCode(errorMessage), errorMessages[errorMessage]);
+        }
+    });
+}
+
+export function runSecureMSDeployValidationTests(): void {
+    let sandbox: sinon.SinonSandbox;
+    let featureStub: sinon.SinonStub;
+
+    beforeEach(() => {
+        sandbox = sinon.createSandbox();
+        featureStub = sandbox.stub(tl, "getPipelineFeature").returns(false);
+    });
+
+    afterEach(() => {
+        sandbox.restore();
+    });
+
+    function stubSecureFlag(enabled: boolean, compatibilityEnabled: boolean = false): void {
+        featureStub.callsFake((feature: string) => {
+            return feature === "SecureMSDeployCommandExecution" ? enabled
+                : feature === WebDeploymentCompatibilityFixEnabled ? compatibilityEnabled : false;
+        });
+    }
+
+    const unsafeValues = ["it's", '"quoted"', "a\nb", "a\rb"];
+
+    for (const unsafeValue of unsafeValues) {
+        it(`should reject package path containing '${unsafeValue}' when the secure flag is on`, () => {
+            stubSecureFlag(true, true);
+            assert.throws(() => {
+                getMSDeployCmdArgs(unsafeValue, 'webapp_name', null, false, false, false, null, null, null, false, false, false);
+            });
+        });
+    }
+
+    const legitimateValues = ["my package (v1)-final.zip", "R&D 100%-release.zip", "a`b.zip", "a|b.zip", "a;b.zip", "a$b.zip", "a<b.zip", "a>b.zip", "a^b.zip"];
+
+    for (const legitimateValue of legitimateValues) {
+        it(`should not reject package path containing '${legitimateValue}' when the secure flag is on`, () => {
+            stubSecureFlag(true, true);
+            assert.doesNotThrow(() => {
+                getMSDeployCmdArgs(legitimateValue, 'webapp_name', null, false, false, false, null, null, null, false, false, false);
+            });
+        });
+    }
+
+    it("should reject a publish profile containing a quote character when the secure flag is on", () => {
+        stubSecureFlag(true, true);
+        const profile = { publishUrl: "webapp.scm.azurewebsites.net", userName: "it's-me", userPWD: "P@ss" };
+        assert.throws(() => {
+            getMSDeployCmdArgs("package.zip", 'webapp_name', profile, false, false, false, null, null, null, false, false, false);
+        });
+    });
+
+    it("should not perform validation when the secure flag is off", () => {
+        stubSecureFlag(false);
+        for (const value of unsafeValues.concat(["a`b.zip", "a&b.zip"])) {
+            const args = getMSDeployCmdArgs(value, 'webapp_name', null, false, false, false, null, null, null, false, false, false);
+            assert.strictEqual(args, " -verb:sync -source:package=\"'" + value +
+                "'\" -dest:contentPath=\"'webapp_name'\"   -enableRule:DoNotDeleteRule");
+        }
+    });
+
+    for (const unsafeValue of unsafeValues) {
+        for (const field of ["appName", "virtualApplication", "setParametersFile", "publishUrl", "userName", "userPWD", "authType"]) {
+            it(`should reject ${JSON.stringify(unsafeValue)} in ${field} when the secure flag is on`, () => {
+                stubSecureFlag(true, true);
+                const values = {
+                    appName: "webapp_name",
+                    virtualApplication: "application",
+                    setParametersFile: "parameters.xml",
+                    publishUrl: "webapp.scm.azurewebsites.net",
+                    userName: "user",
+                    userPWD: "password",
+                    authType: "Basic"
+                };
+                values[field as keyof typeof values] = unsafeValue;
+                assert.throws(() => getMSDeployCmdArgs("package.zip", values.appName, {
+                    publishUrl: values.publishUrl, userName: values.userName, userPWD: values.userPWD
+                }, false, false, false, values.virtualApplication, values.setParametersFile, null, false, false, true,
+                values.authType), /quotes and newlines are not allowed/);
+            });
+        }
+    }
+
+    it("should quote a secure parameter filename containing spaces and preserve backticks", () => {
+        stubSecureFlag(true, true);
+        const args = getMSDeployCmdArgs("my `package.zip", "my `site", null, false, false, false,
+            "my `application", "my `parameters.xml", null, false, false, true);
+        assert.strictEqual(args, " -verb:sync -source:package=\"'my `package.zip'\" " +
+            "-dest:contentPath=\"'my `site/my `application'\" -setParamFile=\"\\\"my `parameters.xml\\\"\"    -enableRule:DoNotDeleteRule");
+    });
+
+    it("should preserve the exact legacy command string with a spaced parameter filename", () => {
+        stubSecureFlag(false);
+        const args = getMSDeployCmdArgs("my package.zip", "my site", null, false, false, false,
+            "my application", "my parameters.xml", "-retryAttempts:11", false, false, true);
+        assert.strictEqual(args, " -verb:sync -source:package=\"'my package.zip'\" " +
+            "-dest:contentPath=\"'my site/my application'\" -setParamFile=my parameters.xml  -retryAttempts:11 -enableRule:DoNotDeleteRule");
+    });
+
+    for (const newline of ["\r", "\n"]) {
+        it(`should reject ${JSON.stringify(newline)} in additional arguments when the secure flag is on`, () => {
+            stubSecureFlag(true, true);
+            assert.throws(() => getMSDeployCmdArgs("package.zip", "site", null, false, false, false,
+                null, null, "-setParam:name='name',value='a" + newline + "b'", false, false, false),
+            /newlines are not allowed/);
+        });
+    }
+
+    for (const compatibilityEnabled of [true]) {
+        for (const whitespace of ["\n", "\r\n", " \t\r\n"]) {
+            it(`should normalize surrounding ${JSON.stringify(whitespace)} in secure additional arguments with compatibility=${compatibilityEnabled}`, () => {
+                stubSecureFlag(true, compatibilityEnabled);
+                const buildArgs = (additional: string) => getMSDeployCmdArgs("package.zip", "site", null,
+                    false, false, false, null, null, additional, false, false, false);
+                const additional = "-retryAttempts:11 -retryInterval:5000";
+                assert.strictEqual(buildArgs(additional + whitespace), buildArgs(additional));
+                assert.strictEqual(buildArgs(whitespace + additional + whitespace), buildArgs(additional));
+                assert.strictEqual(buildArgs(whitespace), buildArgs(null));
+            });
+        }
+    }
+
+    it("should keep a secure user agent containing spaces in a quoted argument", () => {
+        stubSecureFlag(true, true);
+        sandbox.stub(tl, "getVariable").withArgs("AZURE_HTTP_USER_AGENT").returns("my `user agent");
+        const args = getMSDeployCmdArgs("package.zip", "site", {
+            publishUrl: "site.scm.azurewebsites.net", userName: "user", userPWD: "password"
+        }, false, false, false, null, null, null, false, false, false);
+        assert.ok(args.endsWith(' -userAgent:"\\"my `user agent\\""'));
+    });
+
+    for (const unsafeValue of unsafeValues) {
+        it(`should reject ${JSON.stringify(unsafeValue)} in the secure user agent`, () => {
+            stubSecureFlag(true, true);
+            sandbox.stub(tl, "getVariable").withArgs("AZURE_HTTP_USER_AGENT").returns(unsafeValue);
+            assert.throws(() => getMSDeployCmdArgs("package.zip", "site", {
+                publishUrl: "site.scm.azurewebsites.net", userName: "user", userPWD: "password"
+            }, false, false, false, null, null, null, false, false, false),
+            /quotes and newlines are not allowed/);
+        });
+    }
+
+    for (const secureEnabled of [false, true]) {
+        for (const compatibilityEnabled of [false, true]) {
+            it(`should preserve the command and validation rollout matrix with secure=${secureEnabled}, compatibility=${compatibilityEnabled}`, () => {
+                stubSecureFlag(secureEnabled, compatibilityEnabled);
+                const fixesEnabled = secureEnabled && compatibilityEnabled;
+                const userAgentStub = sandbox.stub(tl, "getVariable").withArgs("AZURE_HTTP_USER_AGENT").returns("my user agent");
+                const profile = { publishUrl: "localhost", userName: "user", userPWD: "password" };
+                function buildArgs(authType: string = "Basic", additional: string = "-retryAttempts:11"): string {
+                    return getMSDeployCmdArgs("package.zip", "site", profile, false, false, false,
+                        null, "my parameters.xml", additional, false, false, true, authType);
+                }
+                const prefix = " -verb:sync -source:package=\"'package.zip'\" -dest:contentPath=\"'site'\"," +
+                    "ComputerName=\"'https://localhost/msdeploy.axd?site=site'\",UserName=\"'user'\"," +
+                    "Password=\"'password'\",AuthType=\"'Basic'\"";
+                const expected = prefix + (fixesEnabled
+                    ? ' -setParamFile="\\"my parameters.xml\\""'
+                    : " -setParamFile=my parameters.xml") +
+                    "  -retryAttempts:11 -enableRule:DoNotDeleteRule" +
+                    (fixesEnabled ? ' -userAgent:"\\"my user agent\\""' : " -userAgent:my user agent");
+                assert.strictEqual(buildArgs(), expected);
+
+                const backtickArgs = () => getMSDeployCmdArgs("my `package.zip", "site", null, false, false,
+                    false, null, null, null, false, false, false);
+                if (secureEnabled && !fixesEnabled) {
+                    assert.throws(backtickArgs, /quotes and newlines are not allowed/);
+                } else {
+                    assert.strictEqual(backtickArgs(), " -verb:sync -source:package=\"'my `package.zip'\" " +
+                        "-dest:contentPath=\"'site'\"   -enableRule:DoNotDeleteRule");
+                }
+
+                for (const unsafeValue of unsafeValues) {
+                    const unsafePackageArgs = () => getMSDeployCmdArgs(unsafeValue, "site", null, false, false,
+                        false, null, null, null, false, false, false);
+                    if (secureEnabled) {
+                        assert.throws(unsafePackageArgs, /quotes and newlines are not allowed/);
+                    } else {
+                        assert.doesNotThrow(unsafePackageArgs);
+                    }
+                    if (fixesEnabled) {
+                        assert.throws(() => buildArgs(unsafeValue), /quotes and newlines are not allowed/);
+                    } else {
+                        assert.ok(buildArgs(unsafeValue).includes("AuthType=\"'" + unsafeValue + "'\""));
+                    }
+                    userAgentStub.returns(unsafeValue);
+                    if (fixesEnabled) {
+                        assert.throws(() => buildArgs(), /quotes and newlines are not allowed/);
+                    } else {
+                        assert.ok(buildArgs().endsWith(" -userAgent:" + unsafeValue));
+                    }
+                    userAgentStub.returns("my user agent");
+                }
+                for (const newline of ["\r", "\n"]) {
+                    if (fixesEnabled) {
+                        assert.strictEqual(buildArgs("Basic", "-retryAttempts:11" + newline), buildArgs());
+                        assert.throws(() => buildArgs("Basic", "-retryAttempts:11" + newline + "-retryInterval:5000"),
+                            /newlines are not allowed/);
+                    } else {
+                        assert.ok(buildArgs("Basic", "-retryAttempts:11" + newline).includes("-retryAttempts:11" + newline));
+                    }
+                }
+
+                const debugSpy = sandbox.spy(tl, "debug");
+                const secret = "compatibility-log-probe";
+                buildArgs("Basic", "-setParam:name='Credential',value='" + secret + "',kind='TextFile'");
+                assert.strictEqual(debugSpy.getCalls().some(call => String(call.args[0]).includes(secret)), !fixesEnabled);
+            });
+        }
+    }
+
+    it("should read compatibility flags at call time rather than caching them at module load", () => {
+        const buildArgs = () => getMSDeployCmdArgs("my `package.zip", "site", null,
+            false, false, false, null, null, null, false, false, false);
+        stubSecureFlag(true, false);
+        assert.throws(buildArgs);
+        stubSecureFlag(true, true);
+        assert.doesNotThrow(buildArgs);
+        stubSecureFlag(true, false);
+        assert.throws(buildArgs);
+        stubSecureFlag(true, true);
+        assert.doesNotThrow(buildArgs);
+        stubSecureFlag(true, false);
+        assert.throws(buildArgs);
+    });
+}
+
+export function runGetSpaceSafeToolPathTests(): void {
+    it("should return the path unchanged when it contains no spaces", () => {
+        const noSpacePath = "C:\\Tools\\msdeploy.exe";
+        assert.strictEqual(getSpaceSafeToolPath(noSpacePath), noSpacePath);
+    });
+
+    it("should resolve a space-free short path for a real spaced directory (falls back to the original path if 8.3 names are unavailable)", () => {
+        const spacedDir = fs.mkdtempSync(path.join(os.tmpdir(), "space safe test "));
+        const spacedFile = path.join(spacedDir, "my tool.exe");
+        fs.writeFileSync(spacedFile, "");
+
+        try {
+            const result = getSpaceSafeToolPath(spacedFile);
+            assert.ok(fs.existsSync(result), "the resolved path must still point at a real, existing file");
+            if (result.indexOf(" ") !== -1) {
+                assert.strictEqual(result, spacedFile);
+            }
+        } finally {
+            tl.rmRF(spacedDir);
         }
     });
 }

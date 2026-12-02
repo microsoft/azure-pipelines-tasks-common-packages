@@ -2,6 +2,7 @@ import tl = require('azure-pipelines-task-lib/task');
 import { IExecOptions } from 'azure-pipelines-task-lib/toolrunner';
 import fs = require('fs');
 import path = require('path');
+import { spawn } from 'child_process';
 
 import { copySetParamFileIfItExists, isMSDeployPackage } from './utility'; 
 import { 
@@ -12,6 +13,7 @@ import {
     getWebDeployErrorCode,
     getMSDeployCmdArgs,
     redirectMSDeployErrorToConsole,
+    getSpaceSafeToolPath,
     ERROR_FILE_NAME
 } from './msdeployutility';
 
@@ -37,28 +39,31 @@ export async function DeployUsingMSDeploy(webDeployPkg, webAppName, publishingPr
     var msDeployPath = await getMSDeployFullPath();
     var msDeployDirectory = msDeployPath.slice(0, msDeployPath.lastIndexOf('\\') + 1);
     var pathVar = process.env.PATH;
-    process.env.PATH = msDeployDirectory + ";" + process.env.PATH ;
+    var copiedSetParametersFile: string = null;
 
-    setParametersFile = copySetParamFileIfItExists(setParametersFile);
-    var setParametersFileName = null;
-
-    if(setParametersFile != null) {
-        setParametersFileName = setParametersFile.slice(setParametersFile.lastIndexOf('\\') + 1, setParametersFile.length);
-    }
-    var isParamFilePresentInPackage = isFolderBasedDeployment ? false : await isMSDeployPackage(webDeployPkg);
-
-    var msDeployCmdArgs = getMSDeployCmdArgs(webDeployPkg, webAppName, publishingProfile, removeAdditionalFilesFlag,
-        excludeFilesFromAppDataFlag, takeAppOfflineFlag, virtualApplication, setParametersFileName, additionalArguments, isParamFilePresentInPackage, isFolderBasedDeployment,
-        useWebDeploy, authType);
-
-    var retryCountParam = tl.getVariable("appservice.msdeployretrycount");
-    var retryCount = (retryCountParam && !(isNaN(Number(retryCountParam)))) ? Number(retryCountParam): DEFAULT_RETRY_COUNT; 
-    
     try {
+        process.env.PATH = msDeployDirectory + ";" + process.env.PATH;
+
+        setParametersFile = copySetParamFileIfItExists(setParametersFile);
+        copiedSetParametersFile = setParametersFile;
+        var setParametersFileName = null;
+
+        if(setParametersFile != null) {
+            setParametersFileName = setParametersFile.slice(setParametersFile.lastIndexOf('\\') + 1, setParametersFile.length);
+        }
+        var isParamFilePresentInPackage = isFolderBasedDeployment ? false : await isMSDeployPackage(webDeployPkg);
+
+        var msDeployCmdArgs = getMSDeployCmdArgs(webDeployPkg, webAppName, publishingProfile, removeAdditionalFilesFlag,
+            excludeFilesFromAppDataFlag, takeAppOfflineFlag, virtualApplication, setParametersFileName, additionalArguments, isParamFilePresentInPackage, isFolderBasedDeployment,
+            useWebDeploy, authType);
+
+        var retryCountParam = tl.getVariable("appservice.msdeployretrycount");
+        var retryCount = (retryCountParam && !(isNaN(Number(retryCountParam)))) ? Number(retryCountParam): DEFAULT_RETRY_COUNT;
+
         while(true) {
             try {
                 retryCount -= 1;
-                await executeMSDeploy(msDeployCmdArgs);
+                await executeMSDeploy(msDeployCmdArgs, msDeployPath);
                 break;
             }
             catch (error) {
@@ -81,8 +86,8 @@ export async function DeployUsingMSDeploy(webDeployPkg, webAppName, publishingPr
     }
     finally {
         process.env.PATH = pathVar;
-        if(setParametersFile != null) {
-            tl.rmRF(setParametersFile);
+        if(copiedSetParametersFile != null) {
+            tl.rmRF(copiedSetParametersFile);
         }
     }
 }
@@ -95,7 +100,7 @@ export async function executeWebDeploy(webDeployArguments: WebDeployArguments): 
         const msDeployPath: string = await getMSDeployFullPath();
         const msDeployDirectory = msDeployPath.slice(0, msDeployPath.lastIndexOf('\\') + 1);
         process.env.PATH = msDeployDirectory + ";" + process.env.PATH;
-        await executeMSDeploy(args);
+        await executeMSDeploy(args, msDeployPath);
         return {
             isSuccess: true
         } as WebDeployResult;
@@ -164,7 +169,7 @@ function argStringToArray(argString): string[] {
     return args;
 }
 
-async function executeMSDeploy(msDeployCmdArgs: string): Promise<any> {
+async function executeMSDeploy(msDeployCmdArgs: string, msDeployFullPath: string): Promise<any> {
     return new Promise<any>(async (resolve, reject) => {
         const errorFile = path.join(tl.getVariable('System.DefaultWorkingDirectory'), ERROR_FILE_NAME);
         const fd = fs.openSync(errorFile, "w");
@@ -179,28 +184,83 @@ async function executeMSDeploy(msDeployCmdArgs: string): Promise<any> {
         });
 
         try {
-            tl.debug("the argument string is:");
-            tl.debug(msDeployCmdArgs);
-            tl.debug("converting the argument string into an array of arguments");
-            const msDeployCmdArgsArray = argStringToArray(msDeployCmdArgs);
-            tl.debug("the array of arguments is:");
-            for (let i = 0; i < msDeployCmdArgsArray.length; i++) {
-                tl.debug("arg#" + i + ": " + msDeployCmdArgsArray[i]);
+            const secureInvocationEnabled = tl.getPipelineFeature('SecureMSDeployCommandExecution');
+            // Depends on SecureMSDeployCommandExecution; see the README rollout matrix.
+            const compatibilityFixEnabled = secureInvocationEnabled &&
+                tl.getPipelineFeature('WebDeploymentCompatibilityFixEnabled');
+            if (!compatibilityFixEnabled) {
+                tl.debug("the argument string is:");
+                tl.debug(msDeployCmdArgs);
+                tl.debug("converting the argument string into an array of arguments");
             }
-            // set shell: true because C:\Program Files\IIS\Microsoft Web Deploy V3\msdeploy.exe has folder with spaces 
-            // see https://github.com/microsoft/azure-pipelines-tasks/issues/17634
-            const options: IExecOptions = { 
-                failOnStdErr: true, 
-                errStream: errorStream, 
-                windowsVerbatimArguments: true, 
-                shell: true
-            };
-            await tl.exec("msdeploy", msDeployCmdArgsArray, options);
+            const msDeployCmdArgsArray = argStringToArray(msDeployCmdArgs);
+            if (!compatibilityFixEnabled) {
+                tl.debug("the array of arguments is:");
+                for (let i = 0; i < msDeployCmdArgsArray.length; i++) {
+                    tl.debug("arg#" + i + ": " + msDeployCmdArgsArray[i]);
+                }
+            }
+            if (compatibilityFixEnabled) {
+                await executeSecureMSDeploy(msDeployFullPath, msDeployCmdArgsArray, errorStream);
+            } else {
+                let options: IExecOptions;
+                let toolPath: string;
+                if (secureInvocationEnabled) {
+                    toolPath = getSpaceSafeToolPath(msDeployFullPath);
+                    if (toolPath.indexOf(' ') >= 0) {
+                        console.log('##vso[telemetry.publish area=TaskHub;feature=AzureRmWebAppDeployment]' +
+                            JSON.stringify({ event: 'SecureMSDeployCommandExecution', outcome: 'SpaceFreeToolPathUnavailable' }));
+                        throw new Error('Secure MSDeploy execution could not resolve a space-free path for msdeploy.exe. ' +
+                            'The deployment was stopped instead of falling back to shell-based execution.');
+                    }
+                    options = { failOnStdErr: true, errStream: errorStream, windowsVerbatimArguments: true };
+                } else {
+                    options = { failOnStdErr: true, errStream: errorStream, windowsVerbatimArguments: true, shell: true };
+                    toolPath = "msdeploy";
+                }
+                await tl.exec(toolPath, msDeployCmdArgsArray, options);
+            }
             resolve("Azure App service successfully deployed");
         } catch (error) {
             msDeployError = error;
         } finally {
             errorStream.end();
         }
+    });
+}
+
+function executeSecureMSDeploy(toolPath: string, args: string[], errorStream: fs.WriteStream): Promise<void> {
+    if (/["\r\n]/.test(toolPath)) {
+        throw new Error('Invalid character in MSDeploy executable path: double quotes and newlines are not allowed.');
+    }
+
+    return new Promise<void>((resolve, reject) => {
+        // MSDeploy parses the raw command line. Quote only argv0, not complete arguments containing spaces.
+        const child = spawn(toolPath, args, {
+            argv0: '"' + toolPath + '"',
+            windowsVerbatimArguments: true,
+            shell: false
+        });
+        let wroteToStdErr = false;
+        child.stdout.on('data', (data: Buffer) => process.stdout.write(data));
+        child.stderr.on('data', (data: Buffer) => {
+            wroteToStdErr = true;
+            errorStream.write(data);
+        });
+        child.stdout.on('error', reject);
+        child.stderr.on('error', reject);
+        // Spawn errors include spawnargs; do not propagate credential-bearing metadata to task logs.
+        child.on('error', (error: Error) => reject(new Error(error.message)));
+        child.on('close', (code: number | null, signal: string | null) => {
+            if (signal) {
+                reject(new Error(`MSDeploy was terminated by signal ${signal}.`));
+            } else if (code !== 0) {
+                reject(new Error(`MSDeploy exited with code ${code}.`));
+            } else if (wroteToStdErr) {
+                reject(new Error('MSDeploy wrote to stderr.'));
+            } else {
+                resolve();
+            }
+        });
     });
 }

@@ -1,9 +1,10 @@
 {
     "name": "azure-pipelines-tasks-artifacts-common",
-    "version": "2.262.0",
+    "version": "2.282.1",
     "description": "Azure Artifacts common code (for new authentication tasks)",
     "scripts": {
-        "build": "cd ../build-scripts && npm install && cd ../artifacts-common && node make.js"
+        "build": "cd ../build-scripts && npm install && cd ../artifacts-common && node make.js",
+        "build:ci": "node make.js"
     },
     "author": "Microsoft Corporation",
     "repository": {
@@ -16,14 +17,17 @@
         "@types/fs-extra": "8.0.0",
         "@types/mocha": "^5.2.6",
         "@types/node": "^16.11.39",
-        "azure-devops-node-api": "^14.0.2",
-        "azure-pipelines-task-lib": "^4.13.0",
+        "azure-devops-node-api": "^17.0.1",
+        "azure-pipelines-task-lib": "^5.280.3",
         "fs-extra": "8.1.0",
         "node-fetch": "^2.7.0",
         "semver": "^6.3.1"
     },
     "devDependencies": {
-        "@types/node-fetch": "^2.6.11",
+        "@types/node-fetch": "^2.6.13",
         "typescript": "5.1.6"
+    },
+    "overrides": {
+        "brace-expansion": "^1.1.18"
     }
 }
