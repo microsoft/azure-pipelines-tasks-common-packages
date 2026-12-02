@@ -14,6 +14,8 @@
   "loc.messages.FileContentSynced": "Содержимое файла синхронизировано с диском. Содержимое: %s.",
   "loc.messages.FoundDockerConfigStoredInTempPath": "Найдена конфигурация Docker, сохраненная по временному пути. Путь к конфигурации Docker: %s, конфигурация Docker: %s",
   "loc.messages.FoundLoginsForOtherRegistries": "Найдены сведения для входа для других реестров. Попытка удаления проверки подлинности из конфигурации Docker для реестра: %s",
+  "loc.messages.InvalidRegistryHost": "The container registry host '%s' is not a recognized Azure Container Registry login server.",
+  "loc.messages.UnrecognizedRegistryHost": "The container registry host '%s' is not a recognized Azure Container Registry login server (service connection: %s, authentication scheme: %s).",
   "loc.messages.LoggingOutFromRegistry": "Попытка выхода из реестра: %s",
   "loc.messages.LoggingOutWithNoRegistrySpecified": "Выполняется выход. Удаляются все данные проверки подлинности из временной конфигурации docker, так как реестр не указан.",
   "loc.messages.NoAuthInfoFoundInDockerConfig": "В конфигурации Docker не найдены проверки подлинности. Поэтому возвращается 0 URL-адресов реестра.",

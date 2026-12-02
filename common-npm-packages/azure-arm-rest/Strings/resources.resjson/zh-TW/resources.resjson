@@ -186,5 +186,6 @@
   "loc.messages.UpdatedAppServiceConfigurationSettings": "已更新 App Service 組態設定。",
   "loc.messages.UpdatingAppServiceApplicationSettings": "正在更新 App Service 應用程式設定。資料: %s",
   "loc.messages.UpdatingAppServiceConfigurationSettings": "正在嘗試更新 App Service 組態設定。資料: %s",
-  "loc.messages.VirtualApplicationDoesNotExist": "虛擬應用程式不存在: %s"
+  "loc.messages.VirtualApplicationDoesNotExist": "虛擬應用程式不存在: %s",
+  "loc.messages.ErrorInSettingUpSubscription": "Error in setting up subscription"
 }
