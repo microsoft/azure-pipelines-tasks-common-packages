@@ -144,6 +144,15 @@
         </Str>
         <Disp Icon="Str" />
       </Item>
+      <Item ItemId=";loc.messages.InvalidRegistryHost" ItemType="0" PsrId="306" Leaf="true">
+        <Str Cat="Text">
+          <Val><![CDATA[The container registry host '%s' is not a recognized Azure Container Registry login server.]]></Val>
+          <Tgt Cat="Text" Stat="Loc" Orig="New">
+            <Val><![CDATA[L'host del registro contenitori '%s' non è un server di accesso Registro Azure Container riconosciuto.]]></Val>
+          </Tgt>
+        </Str>
+        <Disp Icon="Str" />
+      </Item>
       <Item ItemId=";loc.messages.LoggingOutFromRegistry" ItemType="0" PsrId="306" Leaf="true">
         <Str Cat="Text">
           <Val><![CDATA[Trying to logout from registry: %s]]></Val>
@@ -212,6 +221,15 @@
           <Val><![CDATA[Restoring the previous login auth data for the registry: %s]]></Val>
           <Tgt Cat="Text" Stat="Loc" Orig="New">
             <Val><![CDATA[Ripristino dei dati di autenticazione dell'account di accesso precedente per il registro: %s]]></Val>
+          </Tgt>
+        </Str>
+        <Disp Icon="Str" />
+      </Item>
+      <Item ItemId=";loc.messages.UnrecognizedRegistryHost" ItemType="0" PsrId="306" Leaf="true">
+        <Str Cat="Text">
+          <Val><![CDATA[The container registry host '%s' is not a recognized Azure Container Registry login server (service connection: %s, authentication scheme: %s).]]></Val>
+          <Tgt Cat="Text" Stat="Loc" Orig="New">
+            <Val><![CDATA[L'host del registro contenitori '%s' non è un server di accesso Registro Azure Container riconosciuto (connessione al servizio: %s, schema di autenticazione: %s).]]></Val>
           </Tgt>
         </Str>
         <Disp Icon="Str" />
