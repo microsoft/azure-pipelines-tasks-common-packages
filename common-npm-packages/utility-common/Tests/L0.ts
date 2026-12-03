@@ -1,5 +1,6 @@
 import { runArgsSanitizerTelemetryTests, runArgsSanitizerTests } from './argsSanitizerTests';
 import { runShellQuoteTests, runNeutralizeCommandSubstitutionTests, runShellSplitTests, runShellQuoteWorkflowTests } from './shellEscapingTests';
+import { runDependencyTests } from './dependencyTests';
 
 describe('codeanalysis-common suite', () => {
     describe('Args sanitizer tests', runArgsSanitizerTests);
@@ -13,4 +14,6 @@ describe('codeanalysis-common suite', () => {
     describe('shellSplit', runShellSplitTests);
 
     describe('shellQuote command workflow', runShellQuoteWorkflowTests);
+
+    describe('Dependency interactions', runDependencyTests);
 });
