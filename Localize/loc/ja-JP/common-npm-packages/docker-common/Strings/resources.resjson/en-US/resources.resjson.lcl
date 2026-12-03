@@ -147,6 +147,9 @@
       <Item ItemId=";loc.messages.InvalidRegistryHost" ItemType="0" PsrId="306" Leaf="true">
         <Str Cat="Text">
           <Val><![CDATA[The container registry host '%s' is not a recognized Azure Container Registry login server.]]></Val>
+          <Tgt Cat="Text" Stat="Loc" Orig="New">
+            <Val><![CDATA[コンテナー レジストリ ホスト '%s' は、認識されている Azure Container Registry のログイン サーバーではありません。]]></Val>
+          </Tgt>
         </Str>
         <Disp Icon="Str" />
       </Item>
