@@ -4,6 +4,23 @@ These packages are only meant for use by [in the box tasks](https://github.com/m
 
 Publishing should happen automatically on CI builds, for any issues with this process please reach out to @tkasparek/@martinmrazik and/or the Azure Pipelines Platform team.
 
+## Utility-common bundled 7-Zip
+
+[utility-common](common-npm-packages/utility-common) bundles 7-Zip 24.09, 25.01
+and 26.04 for Windows archive creation. The rollout flags select the version:
+
+| `Use7zV2604InUtilityCommonPackage` | `Use7zV2501InUtilityCommonPackage` | Version |
+| --- | --- | --- |
+| Enabled | Any | 26.04 |
+| Disabled or absent | Enabled | 25.01 |
+| Disabled or absent | Disabled or absent | 24.09 |
+
+The original paths and binaries remain unchanged. The new flag takes precedence;
+disabling it restores the previous selection behavior. Non-Windows behavior is
+unchanged. Vulnerable older binaries remain packaged, so enabling the flag does
+not resolve package-wide vulnerability scan findings. Consuming tasks must update
+their package dependency and be rebuilt and deployed to receive this change.
+
 ## Contributing
 
 This project welcomes contributions and suggestions.  Most contributions require you to agree to a

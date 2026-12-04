@@ -14,6 +14,9 @@ var xpSevenZipLocation: string;
 var winSevenZipLocation: string = getWinSevenZipLocation();
 
 function getWinSevenZipLocation(): string {
+    if (tl.getPipelineFeature("Use7zV2604InUtilityCommonPackage")) {
+        return path.join(__dirname, 'tools/7zip26/7zip/7z.exe');
+    }
     if (tl.getPipelineFeature("Use7zV2501InUtilityCommonPackage")) {
         return path.join(__dirname, 'tools/7zip25/7zip/7z.exe');
     }
