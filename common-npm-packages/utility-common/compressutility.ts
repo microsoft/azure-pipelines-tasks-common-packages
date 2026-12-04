@@ -11,19 +11,7 @@ var xpTarLocation: string;
 var xpZipLocation: string;
 // 7zip
 var xpSevenZipLocation: string;
-var winSevenZipLocation: string = getWinSevenZipLocation();
-
-function getWinSevenZipLocation(): string {
-    if (tl.getPipelineFeature("Use7zV2604InUtilityCommonPackage")) {
-        return path.join(__dirname, 'tools/7zip26/7zip/7z.exe');
-    }
-    if (tl.getPipelineFeature("Use7zV2501InUtilityCommonPackage")) {
-        return path.join(__dirname, 'tools/7zip25/7zip/7z.exe');
-    }
-    else {
-        return path.join(__dirname, 'tools/7zip24/7zip/7z.exe');
-    }
-}
+var winSevenZipLocation: string = path.join(__dirname, 'tools/7zip26/7zip/7z.exe');
 
 // Creates compressed archive of all files(recusively) inside sourceFolder directory (excluding the sourceFolder directly itself)
 export function createArchive(sourceFolder: string, archiveType: string, archiveFile: string) {
