@@ -8,6 +8,8 @@ const buildPath = './_build';
 const toolPath = './tools';
 
 const zipUrls = {
+    '7zip24': 'https://vstsagenttools.blob.core.windows.net/tools/7zip/24.09/7zip.zip',
+    '7zip25': 'https://vstsagenttools.blob.core.windows.net/tools/7zip/25.01/7zip.zip',
     '7zip26': 'https://vstsagenttools.blob.core.windows.net/tools/7zip/26.04/7zip.zip'
 };
 
@@ -28,10 +30,6 @@ util.run(join(__dirname, 'node_modules/.bin/tsc') + ' --outDir ' + buildPath);
 util.cp(join(__dirname, 'package.json'), buildPath);
 util.cp(join(__dirname, 'package-lock.json'), buildPath);
 util.cp(join(__dirname, 'module.json'), buildPath);
-// Exclude obsolete bundles left in tools by previous builds.
-util.mkdir('-p', join(buildPath, 'tools'));
-for (const version of Object.keys(zipUrls)) {
-    util.cp('-r', join(toolPath, version), join(buildPath, 'tools'));
-}
+util.cp('-r', 'tools', buildPath);
 util.cp('-r', 'Strings', buildPath);
 util.cp('-r', 'node_modules', buildPath);

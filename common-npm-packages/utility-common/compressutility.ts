@@ -11,7 +11,24 @@ var xpTarLocation: string;
 var xpZipLocation: string;
 // 7zip
 var xpSevenZipLocation: string;
-var winSevenZipLocation: string = path.join(__dirname, 'tools/7zip26/7zip/7z.exe');
+var winSevenZipLocation: string = getWinSevenZipLocation();
+
+function getWinSevenZipLocation(): string {
+    const location = path.join(__dirname, 'tools/7zip26/7zip/7z.exe');
+    if (!tl.osType().match(/^Win/)) {
+        return location;
+    }
+
+    try {
+        return tl.which(location, true);
+    } catch (error) {
+        const legacyLocation = tl.getPipelineFeature("Use7zV2501InUtilityCommonPackage")
+            ? path.join(__dirname, 'tools/7zip25/7zip/7z.exe')
+            : path.join(__dirname, 'tools/7zip24/7zip/7z.exe');
+        tl.warning(`Unable to locate 7-Zip 26.04: ${error}. Falling back to legacy 7-Zip at ${legacyLocation}.`);
+        return legacyLocation;
+    }
+}
 
 // Creates compressed archive of all files(recusively) inside sourceFolder directory (excluding the sourceFolder directly itself)
 export function createArchive(sourceFolder: string, archiveType: string, archiveFile: string) {
