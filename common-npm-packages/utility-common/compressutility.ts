@@ -14,11 +14,19 @@ var xpSevenZipLocation: string;
 var winSevenZipLocation: string = getWinSevenZipLocation();
 
 function getWinSevenZipLocation(): string {
-    if (tl.getPipelineFeature("Use7zV2501InUtilityCommonPackage")) {
-        return path.join(__dirname, 'tools/7zip25/7zip/7z.exe');
+    const location = path.join(__dirname, 'tools/7zip26/7zip/7z.exe');
+    if (!tl.osType().match(/^Win/)) {
+        return location;
     }
-    else {
-        return path.join(__dirname, 'tools/7zip24/7zip/7z.exe');
+
+    try {
+        return tl.which(location, true);
+    } catch (error) {
+        const legacyLocation = tl.getPipelineFeature("Use7zV2501InUtilityCommonPackage")
+            ? path.join(__dirname, 'tools/7zip25/7zip/7z.exe')
+            : path.join(__dirname, 'tools/7zip24/7zip/7z.exe');
+        tl.warning(`Unable to locate 7-Zip 26.04: ${error}. Falling back to legacy 7-Zip at ${legacyLocation}.`);
+        return legacyLocation;
     }
 }
 
