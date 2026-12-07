@@ -289,7 +289,7 @@ export function getBaseImageDetialsFromDockerFIle(dockerFileContentPath: string,
             if (baseImageData.length > 1) {
                 let digest = baseImageData[1].split(':');
                 if (digest.length > 1) {
-                    baseImageDetails.digest = digest[1];
+                    baseImageDetails.digest = baseImageData[1];
                 }
             } else {
                 baseImageDetails.digest = null;
