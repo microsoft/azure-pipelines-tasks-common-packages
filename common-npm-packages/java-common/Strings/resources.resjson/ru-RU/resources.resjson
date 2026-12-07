@@ -4,6 +4,6 @@
   "loc.messages.LocateJVMBasedOnVersionAndArch": "Найдите JAVA_HOME для Java %s %s",
   "loc.messages.UnsupportedJdkWarning": "Поддержка JDK 9 и JDK 10 прекращена. Переключитесь на более позднюю версию в проекте и конвейере. Выполняется попытка сборки с помощью JDK 11...",
   "loc.messages.FailedToLocateSpecifiedJVM": "Не удалось найти указанную версию JDK. Убедитесь, что она установлена в агенте, а переменная среды \"%s\" создана и содержит путь к соответствующей версии JDK, или установите необходимую версию JDK с помощью [установщика инструментов Java](https://docs.microsoft.com/ru-ru/vsts/build-release/tasks/tool/java-tool-installer).",
-  "loc.messages.JavaHomeArm64NotFound": "%s is not defined. Searching for aarch64 variant.",
-  "loc.messages.JavaHomeResolvedFrom": "Resolved Java home from %s: %s"
+  "loc.messages.JavaHomeArm64NotFound": "%s не определено. Выполняется поиск варианта aarch64.",
+  "loc.messages.JavaHomeResolvedFrom": "Разрешена корневая папка Java из %s: %s"
 }

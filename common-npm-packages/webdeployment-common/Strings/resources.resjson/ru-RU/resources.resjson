@@ -6,7 +6,7 @@
   "loc.messages.XDTTransformationsappliedsuccessfully": "XML-преобразования успешно применены.",
   "loc.messages.CannotPerformXdtTransformationOnNonWindowsPlatform": "Невозможно выполнить XML-преобразования на платформе, отличной от Windows.",
   "loc.messages.XdtTransformationErrorWhileTransforming": "Ошибка XML-преобразования при преобразовании %s с помощью %s.",
-  "loc.messages.XdtTransformationDoctypeNotAllowed": "The XML transform file %s contains a DOCTYPE declaration, which is not supported by Azure Pipelines XML transformations. Remove the DOCTYPE declaration and any DTD dependencies. No transformation was run.",
+  "loc.messages.XdtTransformationDoctypeNotAllowed": "Файл преобразования XML %s содержит объявление DOCTYPE, которое не поддерживается преобразованиями XML в Azure Pipelines. Удалите объявление DOCTYPE и все зависимости от DTD. Преобразование не выполнено.",
   "loc.messages.JSONParseError": "Не удалось проанализировать JSON-файл: %s. Ошибка: %s",
   "loc.messages.NOJSONfilematchedwithspecificpattern": "Не найден файл JSON, соответствующий заданному шаблону: %s.",
   "loc.messages.FailedToApplyTransformation": "Не удается применить преобразование для указанного пакета. Проверьте следующее.",

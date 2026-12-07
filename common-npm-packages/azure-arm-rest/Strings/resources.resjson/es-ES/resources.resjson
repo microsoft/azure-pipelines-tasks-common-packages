@@ -187,5 +187,5 @@
   "loc.messages.UpdatingAppServiceApplicationSettings": "Actualizando la configuración de aplicación de App Service. Datos: %s",
   "loc.messages.UpdatingAppServiceConfigurationSettings": "Intentando actualizar los valores de configuración de la instancia de App Service. Datos: %s",
   "loc.messages.VirtualApplicationDoesNotExist": "La aplicación virtual no existe: %s",
-  "loc.messages.ErrorInSettingUpSubscription": "Error in setting up subscription"
+  "loc.messages.ErrorInSettingUpSubscription": "Error en la configuración de la suscripción"
 }

@@ -4,5 +4,5 @@
   "loc.messages.ProvProfileDetailsNotFound": "프로비저닝 프로필 %s의 세부 정보를 찾지 못했습니다.",
   "loc.messages.ProvProfileUUIDNotFound": "프로비저닝 프로필 %s의 프로비저닝 프로필 UUID를 찾지 못했습니다.",
   "loc.messages.ProvProfileNameNotFound": "프로비저닝 프로필 %s의 프로비저닝 프로필 이름을 찾지 못했습니다.",
-  "loc.messages.ProvProfileIdentifierInvalid": "Provisioning profile identifier must be a file name and cannot contain path separators."
+  "loc.messages.ProvProfileIdentifierInvalid": "프로비저닝 프로필 식별자는 파일 이름이어야 하며 경로 구분 기호를 포함할 수 없습니다."
 }

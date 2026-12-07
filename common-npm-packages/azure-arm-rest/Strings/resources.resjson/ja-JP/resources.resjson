@@ -187,5 +187,5 @@
   "loc.messages.UpdatingAppServiceApplicationSettings": "App Service アプリケーション設定を更新しています。データ: %s",
   "loc.messages.UpdatingAppServiceConfigurationSettings": "App Service 構成の設定を更新しようとしています。データ: %s",
   "loc.messages.VirtualApplicationDoesNotExist": "仮想アプリケーションがありません: %s",
-  "loc.messages.ErrorInSettingUpSubscription": "Error in setting up subscription"
+  "loc.messages.ErrorInSettingUpSubscription": "サブスクリプションの設定のエラー"
 }

@@ -4,5 +4,5 @@
   "loc.messages.ProvProfileDetailsNotFound": "No se encuentran los detalles para aprovisionar el perfil: %s",
   "loc.messages.ProvProfileUUIDNotFound": "No se encuentra el UUID del perfil de aprovisionamiento: %s",
   "loc.messages.ProvProfileNameNotFound": "No se encuentra el nombre del perfil de aprovisionamiento: %s",
-  "loc.messages.ProvProfileIdentifierInvalid": "Provisioning profile identifier must be a file name and cannot contain path separators."
+  "loc.messages.ProvProfileIdentifierInvalid": "El identificador del perfil de aprovisionamiento debe ser un nombre de archivo y no puede contener separadores de ruta de acceso."
 }

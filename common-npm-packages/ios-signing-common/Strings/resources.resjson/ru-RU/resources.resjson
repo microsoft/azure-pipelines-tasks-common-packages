@@ -4,5 +4,5 @@
   "loc.messages.ProvProfileDetailsNotFound": "Не удалось найти данные для профиля подготовки: %s.",
   "loc.messages.ProvProfileUUIDNotFound": "Не удалось найти UUID профиля подготовки: %s.",
   "loc.messages.ProvProfileNameNotFound": "Не удалось найти имя профиля подготовки: %s.",
-  "loc.messages.ProvProfileIdentifierInvalid": "Provisioning profile identifier must be a file name and cannot contain path separators."
+  "loc.messages.ProvProfileIdentifierInvalid": "Идентификатор профиля подготовки должен быть именем файла и не должен содержать разделители пути."
 }

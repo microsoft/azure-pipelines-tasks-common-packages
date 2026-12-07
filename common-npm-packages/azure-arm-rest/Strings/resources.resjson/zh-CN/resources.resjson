@@ -187,5 +187,5 @@
   "loc.messages.UpdatingAppServiceApplicationSettings": "正在更新应用服务应用程序设置。数据: %s",
   "loc.messages.UpdatingAppServiceConfigurationSettings": "正在尝试更新应用服务配置设置。数据: %s",
   "loc.messages.VirtualApplicationDoesNotExist": "不存在虚拟应用程序: %s",
-  "loc.messages.ErrorInSettingUpSubscription": "Error in setting up subscription"
+  "loc.messages.ErrorInSettingUpSubscription": "设置订阅时出错"
 }

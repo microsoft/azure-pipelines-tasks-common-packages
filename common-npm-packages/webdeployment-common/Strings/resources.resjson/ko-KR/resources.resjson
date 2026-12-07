@@ -6,7 +6,7 @@
   "loc.messages.XDTTransformationsappliedsuccessfully": "XML 변환을 적용했습니다.",
   "loc.messages.CannotPerformXdtTransformationOnNonWindowsPlatform": "Windows가 아닌 플랫폼에서는 XML 변환을 수행할 수 없습니다.",
   "loc.messages.XdtTransformationErrorWhileTransforming": "%s을(를) 사용하여 %s을(를) 변환하는 동안 XML 변환 오류가 발생했습니다.",
-  "loc.messages.XdtTransformationDoctypeNotAllowed": "The XML transform file %s contains a DOCTYPE declaration, which is not supported by Azure Pipelines XML transformations. Remove the DOCTYPE declaration and any DTD dependencies. No transformation was run.",
+  "loc.messages.XdtTransformationDoctypeNotAllowed": "XML 변환 파일 %s에 Azure Pipelines XML 변환에서 지원되지 않는 DOCTYPE 선언이 포함되어 있습니다. DOCTYPE 선언과 모든 DTD 종속성을 제거하세요. 변환을 실행하지 않았습니다.",
   "loc.messages.JSONParseError": "JSON 파일 %s을(를) 구문 분석할 수 없습니다. 오류: %s",
   "loc.messages.NOJSONfilematchedwithspecificpattern": "특정 패턴과 일치하는 JSON 파일이 없음: %s",
   "loc.messages.FailedToApplyTransformation": "지정된 패키지에 변환을 적용할 수 없습니다. 다음을 확인하세요.",

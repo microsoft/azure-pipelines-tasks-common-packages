@@ -187,5 +187,5 @@
   "loc.messages.UpdatingAppServiceApplicationSettings": "Mise à jour des paramètres de l'application App Service. Des données",
   "loc.messages.UpdatingAppServiceConfigurationSettings": "Tentative de mise à jour des paramètres de configuration d'App Service. Données : %s",
   "loc.messages.VirtualApplicationDoesNotExist": "L'application virtuelle %s n'existe pas",
-  "loc.messages.ErrorInSettingUpSubscription": "Error in setting up subscription"
+  "loc.messages.ErrorInSettingUpSubscription": "Erreur lors de la configuration de l'abonnement"
 }
