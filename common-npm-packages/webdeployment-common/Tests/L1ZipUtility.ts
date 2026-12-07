@@ -67,12 +67,12 @@ export function runL1ZipUtilityTests(this: Mocha.Suite): void {
             fs.rmSync(directory, { recursive: true, force: true });
         });
 
-        function selectTool(tool: string, literalZipPathFixEnabled: boolean = true): void {
+        function selectTool(tool: string, disableLiteralZipPathFix: boolean = false): void {
             sandbox.stub(tl, 'getPlatform').returns(tool === 'unzip' ? tl.Platform.Linux : tl.Platform.Windows);
             pipelineFeature.callsFake(featureName =>
                 featureName === 'Use7zV2501InWebDeploymentCommonPackage'
                     ? tool === '7zip25'
-                    : featureName === 'LiteralZipPathFixEnabled' && literalZipPathFixEnabled);
+                    : featureName === 'DisableLiteralZipPathFix' && disableLiteralZipPathFix);
             process.env.ADO_FORCE_USE_PSUNZIP = tool === 'powershell' ? 'true' : 'false';
         }
 
@@ -86,18 +86,18 @@ export function runL1ZipUtilityTests(this: Mocha.Suite): void {
             return true;
         }
 
-        function useChildProcess(tool: string, exitCode: number = 0, literalZipPathFixEnabled: boolean = true): void {
-            selectTool(tool, literalZipPathFixEnabled);
+        function useChildProcess(tool: string, exitCode: number = 0, disableLiteralZipPathFix: boolean = false): void {
+            selectTool(tool, disableLiteralZipPathFix);
             sandbox.stub(tl, 'which').returns(process.execPath);
             const args = tool === 'unzip' ? [archive, '-d', destination]
                 : tool === 'powershell' ? ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
-                    literalZipPathFixEnabled
-                        ? 'Expand-Archive -LiteralPath $env:AZURE_PIPELINES_ARCHIVE_SOURCE_PATH -DestinationPath $env:AZURE_PIPELINES_ARCHIVE_DESTINATION_PATH -Force -ErrorAction Stop'
-                        : `Expand-Archive -Path "${archive}" -DestinationPath "${destination}" -Force`]
+                    disableLiteralZipPathFix
+                        ? `Expand-Archive -Path "${archive}" -DestinationPath "${destination}" -Force`
+                        : 'Expand-Archive -LiteralPath $env:AZURE_PIPELINES_ARCHIVE_SOURCE_PATH -DestinationPath $env:AZURE_PIPELINES_ARCHIVE_DESTINATION_PATH -Force -ErrorAction Stop']
                 : ['x', `-o${destination}`, archive];
             const script = [
                 `require('assert').deepStrictEqual(process.argv.slice(1), ${JSON.stringify(args)});`,
-                ...(tool === 'powershell' && literalZipPathFixEnabled ? [
+                ...(tool === 'powershell' && !disableLiteralZipPathFix ? [
                     `require('assert').strictEqual(process.env.AZURE_PIPELINES_ARCHIVE_SOURCE_PATH, ${JSON.stringify(archive)});`,
                     `require('assert').strictEqual(process.env.AZURE_PIPELINES_ARCHIVE_DESTINATION_PATH, ${JSON.stringify(destination)});`
                 ] : []),
@@ -108,8 +108,8 @@ export function runL1ZipUtilityTests(this: Mocha.Suite): void {
             sandbox.stub(tl, 'tool').callsFake(() => new ToolRunner(process.execPath).arg(['-e', script, '--']));
         }
 
-        it('preserves legacy PowerShell extraction when the secure extraction feature is disabled', async () => {
-            useChildProcess('powershell', 0, false);
+        it('restores legacy PowerShell extraction when the rollback feature is enabled', async () => {
+            useChildProcess('powershell', 0, true);
 
             await zipUtility.unzip(archive, destination, 'blockAndTelemetry');
         });

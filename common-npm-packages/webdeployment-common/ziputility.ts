@@ -22,10 +22,10 @@ const extractWindowsZip = async (fromFile: string, toDir: string, vsoCommandMode
 const extractUsingPowerShell = async (fromFile: string, toDir: string, vsoCommandMode: VsoCommandMode) => {
     const outputOptions: tl.ExternalOutputOptions = { source: 'repository', vsoCommandMode };
     tl.debugExternalOutput(`Using PowerShell for extracting zip ${fromFile}`, outputOptions);
-    const literalZipPathFixEnabled = tl.getPipelineFeature('LiteralZipPathFixEnabled');
-    const command = literalZipPathFixEnabled
-        ? 'Expand-Archive -LiteralPath $env:AZURE_PIPELINES_ARCHIVE_SOURCE_PATH -DestinationPath $env:AZURE_PIPELINES_ARCHIVE_DESTINATION_PATH -Force -ErrorAction Stop'
-        : `Expand-Archive -Path "${fromFile}" -DestinationPath "${toDir}" -Force`;
+    const disableLiteralZipPathFix = tl.getPipelineFeature('DisableLiteralZipPathFix');
+    const command = disableLiteralZipPathFix
+        ? `Expand-Archive -Path "${fromFile}" -DestinationPath "${toDir}" -Force`
+        : 'Expand-Archive -LiteralPath $env:AZURE_PIPELINES_ARCHIVE_SOURCE_PATH -DestinationPath $env:AZURE_PIPELINES_ARCHIVE_DESTINATION_PATH -Force -ErrorAction Stop';
     tl.debugExternalOutput(`Command to execute: '${command}'`, outputOptions);
     let powershellPath: string = ''
     let packageSizeInMB: number = 0
@@ -73,7 +73,7 @@ const extractUsingPowerShell = async (fromFile: string, toDir: string, vsoComman
         externalOutput: { source: 'childProcess', vsoCommandMode }
     };
 
-    if (literalZipPathFixEnabled) {
+    if (!disableLiteralZipPathFix) {
         options.env = {
             ...process.env,
             AZURE_PIPELINES_ARCHIVE_SOURCE_PATH: fromFile,
