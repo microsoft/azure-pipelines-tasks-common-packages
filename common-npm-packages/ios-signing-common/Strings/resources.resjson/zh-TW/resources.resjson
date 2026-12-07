@@ -4,5 +4,5 @@
   "loc.messages.ProvProfileDetailsNotFound": "找不到佈建設定檔的詳細資料: %s",
   "loc.messages.ProvProfileUUIDNotFound": "找不到佈建設定檔的佈建設定檔 UUID: %s",
   "loc.messages.ProvProfileNameNotFound": "找不到佈建設定檔 %s 的佈建設定檔名稱",
-  "loc.messages.ProvProfileIdentifierInvalid": "Provisioning profile identifier must be a file name and cannot contain path separators."
+  "loc.messages.ProvProfileIdentifierInvalid": "佈建設定檔識別碼必須是檔案名稱，且不得包含路徑分隔符號。"
 }

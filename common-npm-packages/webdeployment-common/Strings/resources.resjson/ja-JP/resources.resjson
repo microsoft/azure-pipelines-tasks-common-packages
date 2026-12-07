@@ -6,7 +6,7 @@
   "loc.messages.XDTTransformationsappliedsuccessfully": "XML 変換が正常に適用されました",
   "loc.messages.CannotPerformXdtTransformationOnNonWindowsPlatform": "Windows 以外のプラットフォームでは XML 変換を実行できません。",
   "loc.messages.XdtTransformationErrorWhileTransforming": "%s の %s による変換中に XML 変換エラーが発生しました。",
-  "loc.messages.XdtTransformationDoctypeNotAllowed": "The XML transform file %s contains a DOCTYPE declaration, which is not supported by Azure Pipelines XML transformations. Remove the DOCTYPE declaration and any DTD dependencies. No transformation was run.",
+  "loc.messages.XdtTransformationDoctypeNotAllowed": "XML 変換ファイル %s には、Azure Pipelines の XML 変換でサポートされていない DOCTYPE 宣言が含まれています。DOCTYPE 宣言と DTD の依存関係を削除してください。変換は実行されませんでした。",
   "loc.messages.JSONParseError": "JSON ファイルを解析できません: %s。エラー: %s",
   "loc.messages.NOJSONfilematchedwithspecificpattern": "指定のパターンと一致する JSON ファイルはありません: %s。",
   "loc.messages.FailedToApplyTransformation": "指定されたパッケージに変換を適用することはできません。次の点をご確認ください。",

@@ -4,5 +4,5 @@
   "loc.messages.ProvProfileDetailsNotFound": "Nous n’avons pas pu localiser des détails du profil de provisionnement : %s",
   "loc.messages.ProvProfileUUIDNotFound": "Nous n’avons pas pu localiser l’identificateur global unique (GUID) du profil de provisionnement %s",
   "loc.messages.ProvProfileNameNotFound": "Nous n’avons pas pu localiser le nom du profil de provisionnement %s",
-  "loc.messages.ProvProfileIdentifierInvalid": "Provisioning profile identifier must be a file name and cannot contain path separators."
+  "loc.messages.ProvProfileIdentifierInvalid": "L’identificateur de profil d’approvisionnement doit être un nom de fichier et ne peut pas contenir de séparateurs de chemin."
 }

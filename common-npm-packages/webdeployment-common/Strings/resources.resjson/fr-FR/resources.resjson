@@ -6,7 +6,7 @@
   "loc.messages.XDTTransformationsappliedsuccessfully": "Transformations XML correctement appliquées",
   "loc.messages.CannotPerformXdtTransformationOnNonWindowsPlatform": "Nous n’avons pas pu effectuer les transformations XML sur une plateforme non-Windows.",
   "loc.messages.XdtTransformationErrorWhileTransforming": "Erreur de transformation XML lors de la transformation de %s à l'aide de %s.",
-  "loc.messages.XdtTransformationDoctypeNotAllowed": "The XML transform file %s contains a DOCTYPE declaration, which is not supported by Azure Pipelines XML transformations. Remove the DOCTYPE declaration and any DTD dependencies. No transformation was run.",
+  "loc.messages.XdtTransformationDoctypeNotAllowed": "Le fichier de transformation XML %s contient une déclaration DOCTYPE, qui n’est pas prise en charge par les transformations XML Azure Pipelines. Supprimez la déclaration DOCTYPE et toutes les dépendances DTD. Aucune transformation n’a été exécutée.",
   "loc.messages.JSONParseError": "Impossible d'analyser le fichier JSON : %s. Erreur : %s",
   "loc.messages.NOJSONfilematchedwithspecificpattern": "Aucun fichier JSON ne correspond au modèle spécifique : %s.",
   "loc.messages.FailedToApplyTransformation": "Impossible d’appliquer la transformation pour le package donné. Vérifiez ce qui suit.",

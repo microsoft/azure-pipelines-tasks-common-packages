@@ -4,5 +4,5 @@
   "loc.messages.ProvProfileDetailsNotFound": "未找到预配配置文件 %s 的详细信息",
   "loc.messages.ProvProfileUUIDNotFound": "未找到预配配置文件 %s 的预配配置文件 UUID。",
   "loc.messages.ProvProfileNameNotFound": "找不到预配配置文件的预配配置文件名: %s",
-  "loc.messages.ProvProfileIdentifierInvalid": "Provisioning profile identifier must be a file name and cannot contain path separators."
+  "loc.messages.ProvProfileIdentifierInvalid": "预配配置文件标识符必须是文件名，且不能包含路径分隔符。"
 }

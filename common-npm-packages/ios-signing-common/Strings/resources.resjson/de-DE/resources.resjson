@@ -4,5 +4,5 @@
   "loc.messages.ProvProfileDetailsNotFound": "Fehler beim Suchen der Details für das Bereitstellungsprofil: %s",
   "loc.messages.ProvProfileUUIDNotFound": "Fehler beim Suchen der Bereitstellungsprofil-UUID für das Bereitstellungsprofil: %s",
   "loc.messages.ProvProfileNameNotFound": "Fehler beim Suchen Bereitstellungsprofilnamens für das Bereitstellungsprofil: %s",
-  "loc.messages.ProvProfileIdentifierInvalid": "Provisioning profile identifier must be a file name and cannot contain path separators."
+  "loc.messages.ProvProfileIdentifierInvalid": "Der Bezeichner des Bereitstellungsprofils muss ein Dateiname sein und darf keine Pfadtrennzeichen enthalten."
 }
