@@ -10,13 +10,17 @@ export function runBaseImageDetailsTests() {
     let directory: string;
     let dockerFilePath: string;
     let connection: ContainerConnection;
+    let dockerCommandCount: number;
 
     beforeEach(() => {
         directory = fs.mkdtempSync(path.join(os.tmpdir(), "docker-common-base-image-"));
         dockerFilePath = path.join(directory, "Dockerfile");
         fs.writeFileSync(dockerFilePath, "");
+        dockerCommandCount = 0;
         connection = new ContainerConnection(false);
+        // getImageDigest() swallows exceptions, so tests must assert on dockerCommandCount.
         connection.createCommand = () => {
+            dockerCommandCount++;
             throw new Error("Docker commands should not run when parsing a pinned base image");
         };
     });
@@ -155,6 +159,39 @@ export function runBaseImageDetailsTests() {
         assert.deepStrictEqual(labels.filter(label => label.startsWith("image.base.")), [
             "image.base.ref.name=example.com/base:latest",
             `image.base.digest=sha256:${hash}`
+        ]);
+        assert.strictEqual(dockerCommandCount, 0);
+    });
+
+    it("emits the inspected digest in the image.base.digest label for a tag-only base image", () => {
+        const digest = `sha256:${"f".repeat(64)}`;
+        fs.writeFileSync(dockerFilePath, "FROM example.com/base:latest\n");
+        const commands: string[][] = [];
+        connection.createCommand = () => {
+            const args: string[] = [];
+            commands.push(args);
+            return {
+                arg: (value: string) => { args.push(value); },
+                execSync: () => ({
+                    code: 0,
+                    error: null,
+                    stderr: "",
+                    stdout: args[0] === "inspect"
+                        ? JSON.stringify([{ RepoDigests: [`example.com/base@${digest}`] }])
+                        : ""
+                })
+            } as any;
+        };
+
+        const labels = pipelineUtils.getDefaultLabels(false, true, dockerFilePath, connection);
+
+        assert.deepStrictEqual(labels.filter(label => label.startsWith("image.base.")), [
+            "image.base.ref.name=example.com/base:latest",
+            `image.base.digest=${digest}`
+        ]);
+        assert.deepStrictEqual(commands, [
+            ["pull", "example.com/base:latest"],
+            ["inspect", "example.com/base:latest"]
         ]);
     });
 }
