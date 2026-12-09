@@ -56,17 +56,77 @@ export function runBaseImageDetailsTests() {
         });
     }
 
-    it("resolves chained stage aliases and returns the prefixed digest", () => {
-        const hash = "b".repeat(64);
-        fs.writeFileSync(dockerFilePath, [
-            `FROM example.com/base:latest@sha256:${hash} AS base`,
-            "FROM base AS intermediate",
-            "FROM intermediate"
-        ].join("\n"));
+    describe("multistage Dockerfiles", () => {
+        const buildDigest = `sha256:${"a".repeat(64)}`;
+        const runtimeDigest = `sha512:${"b".repeat(128)}`;
+        const cases = [
+            {
+                name: "resolves chained stage aliases and returns the prefixed digest",
+                lines: [
+                    `FROM example.com/base:latest@${buildDigest} AS base`,
+                    "FROM base AS intermediate",
+                    "FROM intermediate"
+                ],
+                expected: { name: "example.com/base:latest", digest: buildDigest }
+            },
+            {
+                name: "uses the final pinned external image, not the copied build stage",
+                lines: [
+                    `FROM example.com/build:1.0@${buildDigest} AS build`,
+                    "RUN make app",
+                    `FROM example.com/runtime:2.0@${runtimeDigest}`,
+                    "COPY --from=build /app /app"
+                ],
+                expected: { name: "example.com/runtime:2.0", digest: runtimeDigest }
+            },
+            {
+                name: "does not carry a build-stage digest into a tag-only runtime stage",
+                lines: [
+                    `FROM example.com/build:1.0@${buildDigest} AS build`,
+                    "FROM example.com/runtime:2.0",
+                    "COPY --from=build /app /app"
+                ],
+                expected: { name: "example.com/runtime:2.0", digest: null }
+            },
+            {
+                name: "resolves an earlier stage alias instead of the most recent stage",
+                lines: [
+                    `FROM example.com/runtime:2.0@${runtimeDigest} AS runtime`,
+                    `FROM example.com/build:1.0@${buildDigest} AS build`,
+                    "FROM runtime AS final",
+                    "COPY --from=build /app /app"
+                ],
+                expected: { name: "example.com/runtime:2.0", digest: runtimeDigest }
+            },
+            {
+                name: "resolves aliases of a digest-only base image",
+                lines: [
+                    `FROM example.com/runtime@${runtimeDigest} AS runtime`,
+                    "FROM runtime AS final",
+                    "RUN echo ready"
+                ],
+                expected: { name: "example.com/runtime", digest: runtimeDigest }
+            },
+            {
+                name: "returns scratch without inheriting the build-stage digest",
+                lines: [
+                    `FROM example.com/build:1.0@${buildDigest} AS build`,
+                    "FROM scratch",
+                    "COPY --from=build /app /app"
+                ],
+                expected: { name: "scratch", digest: null }
+            }
+        ];
 
-        const details = containerImageUtils.getBaseImageDetailsFromDockerFile(dockerFilePath);
+        for (const testCase of cases) {
+            it(testCase.name, () => {
+                fs.writeFileSync(dockerFilePath, testCase.lines.join("\n"));
 
-        assert.deepStrictEqual(details, { name: "example.com/base:latest", digest: `sha256:${hash}` });
+                const details = containerImageUtils.getBaseImageDetailsFromDockerFile(dockerFilePath);
+
+                assert.deepStrictEqual(details, testCase.expected);
+            });
+        }
     });
 
     it("returns a null digest for a tag-only base image", () => {
