@@ -28,31 +28,35 @@ export function runBaseImageDetailsTests() {
 
     it("returns null for an empty Dockerfile", () => {
         assert.strictEqual(
-            containerImageUtils.getBaseImageDetialsFromDockerFIle(dockerFilePath, connection),
+            containerImageUtils.getBaseImageDetailsFromDockerFile(dockerFilePath),
             null
         );
     });
-    
-    it("leaves the digest empty when no connection is supplied, even for a pinned image", () => {
-        fs.writeFileSync(dockerFilePath, `FROM example.com/base:latest@sha256:${"c".repeat(64)}\n`);
 
-        const details = containerImageUtils.getBaseImageDetialsFromDockerFIle(dockerFilePath);
+    it("returns the digest when no connection is supplied", () => {
+        const digest = `sha256:${"c".repeat(64)}`;
+        fs.writeFileSync(dockerFilePath, `FROM example.com/base:latest@${digest}\n`);
+        const expected = { name: "example.com/base:latest", digest };
 
-        assert.deepStrictEqual(details, { name: "example.com/base:latest", digest: "" });
+        let details = containerImageUtils.getBaseImageDetialsFromDockerFIle(dockerFilePath);
+        assert.deepStrictEqual(details, expected);
+        
+        details = containerImageUtils.getBaseImageDetailsFromDockerFile(dockerFilePath);
+        assert.deepStrictEqual(details, expected);
     });
 
     for (const algorithm of ["sha256", "sha512"]) {
-        it(`strips the ${algorithm} prefix from a pinned digest`, () => {
+        it(`preserves the ${algorithm} prefix from a pinned digest`, () => {
             const hash = "a".repeat(algorithm === "sha256" ? 64 : 128);
             fs.writeFileSync(dockerFilePath, `FROM example.com/base:latest@${algorithm}:${hash}\n`);
 
-            const details = containerImageUtils.getBaseImageDetialsFromDockerFIle(dockerFilePath, connection);
+            const details = containerImageUtils.getBaseImageDetailsFromDockerFile(dockerFilePath);
 
-            assert.deepStrictEqual(details, { name: "example.com/base:latest", digest: hash });
+            assert.deepStrictEqual(details, { name: "example.com/base:latest", digest: `${algorithm}:${hash}` });
         });
     }
 
-    it("resolves chained stage aliases and returns the hash", () => {
+    it("resolves chained stage aliases and returns the prefixed digest", () => {
         const hash = "b".repeat(64);
         fs.writeFileSync(dockerFilePath, [
             `FROM example.com/base:latest@sha256:${hash} AS base`,
@@ -60,29 +64,29 @@ export function runBaseImageDetailsTests() {
             "FROM intermediate"
         ].join("\n"));
 
-        const details = containerImageUtils.getBaseImageDetialsFromDockerFIle(dockerFilePath, connection);
+        const details = containerImageUtils.getBaseImageDetailsFromDockerFile(dockerFilePath);
 
-        assert.deepStrictEqual(details, { name: "example.com/base:latest", digest: hash });
+        assert.deepStrictEqual(details, { name: "example.com/base:latest", digest: `sha256:${hash}` });
     });
 
     it("returns a null digest for a tag-only base image", () => {
         fs.writeFileSync(dockerFilePath, "FROM example.com/base:latest\n");
 
-        const details = containerImageUtils.getBaseImageDetialsFromDockerFIle(dockerFilePath, connection);
+        const details = containerImageUtils.getBaseImageDetailsFromDockerFile(dockerFilePath);
 
         assert.deepStrictEqual(details, { name: "example.com/base:latest", digest: null });
     });
 
-    it("returns the untagged name and hash for a digest-only base image", () => {
+    it("returns the untagged name and prefixed digest for a digest-only base image", () => {
         const hash = "e".repeat(64);
         fs.writeFileSync(dockerFilePath, `FROM example.com/base@sha256:${hash}\n`);
 
-        const details = containerImageUtils.getBaseImageDetialsFromDockerFIle(dockerFilePath, connection);
+        const details = containerImageUtils.getBaseImageDetailsFromDockerFile(dockerFilePath);
 
-        assert.deepStrictEqual(details, { name: "example.com/base", digest: hash });
+        assert.deepStrictEqual(details, { name: "example.com/base", digest: `sha256:${hash}` });
     });
 
-    it("emits the bare pinned hash in the image.base.digest label", () => {
+    it("emits the prefixed pinned digest in the image.base.digest label", () => {
         const hash = "d".repeat(64);
         fs.writeFileSync(dockerFilePath, `FROM example.com/base:latest@sha256:${hash}\n`);
 
@@ -90,7 +94,7 @@ export function runBaseImageDetailsTests() {
 
         assert.deepStrictEqual(labels.filter(label => label.startsWith("image.base.")), [
             "image.base.ref.name=example.com/base:latest",
-            `image.base.digest=${hash}`
+            `image.base.digest=sha256:${hash}`
         ]);
     });
 }

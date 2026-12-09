@@ -92,14 +92,14 @@ export function getBaseImageName(dockerFileContent: string): string {
 
         return baseImage.includes("$") // In this case the base image has an argument and we don't know what its real value is
             ? null
-            : sanityzeBaseImage(baseImage);
+            : sanitizeBaseImage(baseImage);
     } catch (error) {
         tl.debug(`An error ocurred getting the base image name. ${error.message}`);
         return null;
     }
 }
 
-function sanityzeBaseImage(baseImage: string): string {
+function sanitizeBaseImage(baseImage: string): string {
     if (!baseImage){
         return null;
     }
@@ -238,11 +238,12 @@ export function getImageIdFromBuildOutput(output: string): string {
 
     return "";
 }
-export function getBaseImageDetialsFromDockerFIle(dockerFileContentPath: string, connection?: ContainerConnection):baseImageDetails {
-    // This method checks if there is FROM image@sha256:digest present in Dockerfile
-    // if matched it returns digest
-    // if not, it returns null
-
+/** 
+ * Resolves the lowest-level base image in the Dockerfile.
+ * Returns its image:tag and algorithm-qualified digest, if matched.
+ * Returns null if not matched.
+ */
+export function getBaseImageDetailsFromDockerFile(dockerFileContentPath: string): baseImageDetails {
     try {
         var dockerFileContent = fs.readFileSync(dockerFileContentPath).toString();
         if (!dockerFileContent || dockerFileContent == "") {
@@ -278,22 +279,16 @@ export function getBaseImageDetialsFromDockerFIle(dockerFileContentPath: string,
                     : prospectImageName;
             }
         }
-        baseImageDetails.name = baseImage.includes("$") ? null : sanityzeBaseImage(baseImage);// In this case the base image has an argument and we don't know what its real value is         
+        baseImageDetails.name = baseImage.includes("$") ? null : sanitizeBaseImage(baseImage);// In this case the base image has an argument and we don't know what its real value is
 
-        if (!connection) {
-            tl.debug("Image digest couldn't be extracted because no connection was found.");
-            return baseImageDetails;
-        }
-        else {
-            let baseImageData = baseImage.split('@');
-            if (baseImageData.length > 1) {
-                let digest = baseImageData[1].split(':');
-                if (digest.length > 1) {
-                    baseImageDetails.digest = digest[1];
-                }
-            } else {
-                baseImageDetails.digest = null;
+        let baseImageData = baseImage.split('@');
+        if (baseImageData.length > 1) {
+            let digest = baseImageData[1].split(':');
+            if (digest.length > 1) {
+                baseImageDetails.digest = baseImageData[1];
             }
+        } else {
+            baseImageDetails.digest = null;
         }
         return baseImageDetails;
     } catch (error) {
@@ -301,10 +296,17 @@ export function getBaseImageDetialsFromDockerFIle(dockerFileContentPath: string,
         return null;
     }
 }
+
+/** @deprecated Use getBaseImageDetailsFromDockerFile; parsing does not require a connection. */
+export function getBaseImageDetialsFromDockerFIle(dockerFileContentPath: string, connection?: ContainerConnection): baseImageDetails {
+    return getBaseImageDetailsFromDockerFile(dockerFileContentPath);
+}
+
 export class baseImageDetails{
     name: string;
     digest: string ;
 }
+
 function runPullImageCommand(connection: ContainerConnection, imageName: string) {
     let pullCommand = connection.createCommand();
     pullCommand.arg("pull");
@@ -323,6 +325,7 @@ function runPullImageCommand(connection: ContainerConnection, imageName: string)
         tl.debug(`An error was found pulling the image ${imageName}, the command output was ${sanitizeDockerErrlineForLog(pullResult.stderr, "Docker", { skipTaskLibTelemetry: true })}`);
     }
 }
+
 function runInspectImageCommand(connection: ContainerConnection, imageName): any {
         let inspectCommand = connection.createCommand();
         inspectCommand.arg("inspect");
