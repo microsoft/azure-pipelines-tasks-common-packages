@@ -67,27 +67,52 @@ export function runL1ZipUtilityTests(this: Mocha.Suite): void {
             fs.rmSync(directory, { recursive: true, force: true });
         });
 
-        function selectTool(tool: string): void {
+        function selectTool(tool: string, disableLiteralZipPathFix: boolean = false): void {
             sandbox.stub(tl, 'getPlatform').returns(tool === 'unzip' ? tl.Platform.Linux : tl.Platform.Windows);
-            pipelineFeature.returns(tool === '7zip25');
+            pipelineFeature.callsFake(featureName =>
+                featureName === 'Use7zV2501InWebDeploymentCommonPackage'
+                    ? tool === '7zip25'
+                    : featureName === 'DisableLiteralZipPathFix' && disableLiteralZipPathFix);
             process.env.ADO_FORCE_USE_PSUNZIP = tool === 'powershell' ? 'true' : 'false';
         }
 
-        function useChildProcess(tool: string, exitCode: number = 0): void {
-            selectTool(tool);
+        function selectPowerShell(): boolean {
+            const shellPath = tl.which('pwsh', false);
+            if (!shellPath) {
+                return false;
+            }
+            selectTool('powershell');
+            sandbox.stub(tl, 'which').returns(shellPath);
+            return true;
+        }
+
+        function useChildProcess(tool: string, exitCode: number = 0, disableLiteralZipPathFix: boolean = false): void {
+            selectTool(tool, disableLiteralZipPathFix);
             sandbox.stub(tl, 'which').returns(process.execPath);
             const args = tool === 'unzip' ? [archive, '-d', destination]
                 : tool === 'powershell' ? ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
-                    `Expand-Archive -Path "${archive}" -DestinationPath "${destination}" -Force`]
+                    disableLiteralZipPathFix
+                        ? `Expand-Archive -Path "${archive}" -DestinationPath "${destination}" -Force`
+                        : 'Expand-Archive -LiteralPath $env:AZURE_PIPELINES_ARCHIVE_SOURCE_PATH -DestinationPath $env:AZURE_PIPELINES_ARCHIVE_DESTINATION_PATH -Force -ErrorAction Stop']
                 : ['x', `-o${destination}`, archive];
             const script = [
                 `require('assert').deepStrictEqual(process.argv.slice(1), ${JSON.stringify(args)});`,
+                ...(tool === 'powershell' && !disableLiteralZipPathFix ? [
+                    `require('assert').strictEqual(process.env.AZURE_PIPELINES_ARCHIVE_SOURCE_PATH, ${JSON.stringify(archive)});`,
+                    `require('assert').strictEqual(process.env.AZURE_PIPELINES_ARCHIVE_DESTINATION_PATH, ${JSON.stringify(destination)});`
+                ] : []),
                 `process.stdout.write(${JSON.stringify(`stdout ${marker}\r\n`)});`,
                 `process.stderr.write(${JSON.stringify(`stderr ${marker}\n`)});`,
                 `process.exitCode = ${exitCode};`
             ].join('\n');
             sandbox.stub(tl, 'tool').callsFake(() => new ToolRunner(process.execPath).arg(['-e', script, '--']));
         }
+
+        it('restores legacy PowerShell extraction when the rollback feature is enabled', async () => {
+            useChildProcess('powershell', 0, true);
+
+            await zipUtility.unzip(archive, destination, 'blockAndTelemetry');
+        });
 
         for (const mode of modes) {
             it(`forwards the caller mode through temporary-folder extraction (${mode || 'default'})`, async () => {
@@ -114,10 +139,6 @@ export function runL1ZipUtilityTests(this: Mocha.Suite): void {
                     assert.strictEqual(displayed.includes(marker), !blocking);
                     assert(debug.calledWith(`extracting ${archive} to ${destination}`.split(marker).join(displayedMarker)));
                     assert(debug.calledWith(`extracted ${archive} to ${destination} Successfully`.split(marker).join(displayedMarker)));
-                    if (tool === 'powershell') {
-                        assert(debug.calledWith(`Command to execute: 'Expand-Archive -Path "${archive}" -DestinationPath "${destination}" -Force'`
-                            .split(marker).join(displayedMarker)));
-                    }
                     const events = telemetry.getCalls().filter(call => call.args[0] === 'telemetry.publish'
                         && call.args[1].feature === 'ExternalOutputVsoCommand');
                     assert.strictEqual(events.length > 0, mode === 'telemetryOnly' || mode === 'blockAndTelemetry');
@@ -169,5 +190,29 @@ export function runL1ZipUtilityTests(this: Mocha.Suite): void {
                 }
             });
         }
+
+        it('extracts literal archive and destination paths with PowerShell', async function () {
+            if (process.platform !== 'win32') {
+                this.skip();
+            }
+            this.timeout(30000);
+            if (!selectPowerShell()) {
+                this.skip();
+            }
+            const source = path.join(directory, 'source');
+            archive = path.join(directory, "input [archive] '$([char]120).zip");
+            destination = path.join(directory, "output [folder] '$([char]121)");
+            fs.mkdirSync(source);
+            fs.writeFileSync(path.join(source, 'config.json'), '{"setting":"original"}');
+            await zipUtility.archiveFolder(source, directory, path.basename(archive));
+
+            try {
+                await zipUtility.unzip(archive, destination, 'blockAndTelemetry');
+            } catch (error) {
+                throw new Error(`${error}\n${output.join('')}`);
+            }
+
+            assert.strictEqual(fs.readFileSync(path.join(destination, 'config.json'), 'utf8'), '{"setting":"original"}');
+        });
     });
 }
