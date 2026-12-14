@@ -163,7 +163,13 @@ export function runContainerConnectionPathContainmentTests() {
                 assert.strictEqual(callIsPathInTempDirectory(outsideFile), false);
             });
 
-            it('VULNERABLE: accepts a link inside temp that resolves outside temp (lexical check)', () => {
+            it('returns the same falsy values as before for undefined, null and empty input', () => {
+                assert.strictEqual((new ContainerConnection(false) as any).isPathInTempDirectory(undefined), undefined);
+                assert.strictEqual((new ContainerConnection(false) as any).isPathInTempDirectory(null), null);
+                assert.strictEqual((new ContainerConnection(false) as any).isPathInTempDirectory(''), '');
+            });
+
+            it('legacy: accepts a link inside temp that resolves outside temp (lexical check)', () => {
                 const linkedFile = createEscapingLink();
                 assert.strictEqual(callIsPathInTempDirectory(linkedFile), true,
                     "legacy state intentionally reproduces the symlink bypass - startsWith() " +
