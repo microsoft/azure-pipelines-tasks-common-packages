@@ -55,8 +55,7 @@ function addReleaseLabels(hostName: string, labels: string[], addPipelineData?: 
 
 function addBaseImageLabels(connection: ContainerConnection, labels: string[], dockerFilePath: string): void {
 
-    // using getBaseImageDetialsFromDockerFIle method to fetch both image and imagedigest
-    const baseImage = containerUtils.getBaseImageDetialsFromDockerFIle(dockerFilePath, connection);
+    const baseImage = containerUtils.getBaseImageDetailsFromDockerFile(dockerFilePath);
     if (!baseImage.name) {
         return;
     }

@@ -4,6 +4,21 @@ These packages are only meant for use by [in the box tasks](https://github.com/m
 
 Publishing should happen automatically on CI builds, for any issues with this process please reach out to @tkasparek/@martinmrazik and/or the Azure Pipelines Platform team.
 
+## Utility-common bundled 7-Zip
+
+[utility-common](common-npm-packages/utility-common) tries 7-Zip 26.04 first for
+Windows archive creation, without a new feature flag. If its executable cannot
+be located, it logs a warning and falls back to the legacy
+selection: 25.01 when `Use7zV2501InUtilityCommonPackage` is enabled, otherwise
+24.09. This fallback applies only to executable lookup failures, not runtime
+archive-operation failures. Archive errors are propagated normally.
+
+All three versions remain bundled at their respective paths. The older vulnerable
+binaries remain available, so this fallback does not resolve package-wide
+vulnerability scan findings and may execute a vulnerable version.
+Non-Windows behavior is unchanged. Consuming tasks must update their package
+dependency and be rebuilt and deployed to receive this change.
+
 ## Contributing
 
 This project welcomes contributions and suggestions.  Most contributions require you to agree to a
