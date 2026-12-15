@@ -10,8 +10,13 @@ import * as imageUtils from "./containerimageutils";
 import AuthenticationToken from "./registryauthenticationprovider/registryauthenticationtoken"
 import * as fileutils from "./fileutils";
 import * as os from "os";
+import { sanitizeDockerErrlineForLog } from "./vsoCommandSanitizer";
 
 tl.setResourcePath(path.join(__dirname, 'module.json'), true);
+
+
+export const DOCKER_CONFIG_CANONICAL_PATH_CONTAINMENT_PIPELINE_FEATURE =
+    "EnableDockerConfigCanonicalPathContainment";
 
 export default class ContainerConnection {
     private dockerPath: string;
@@ -48,13 +53,29 @@ export default class ContainerConnection {
             tl.debug(tl.loc('ConnectingToDockerHost', dockerHostVar));
         }
 
+        // "errline" is emitted from the raw child-process stderr regardless of
+        // ToolRunner's `externalOutput` filter, which protects only the copy
+        // written to the live log. Since these raw lines are replayed below through
+        // tl.error()/console.log() (an agent-command-aware channel) once the
+        // command fails, filtering has to happen here, otherwise
+        // attacker-controlled Docker output (e.g. from a remote Docker Engine)
+        // can inject ##vso[] logging commands on a nonzero exit even when the
+        // caller believes sanitization is already applied via `options`.
+        //
+        // Filtering at capture rather than at each replay site is deliberate:
+        // nothing attacker-controlled is ever stored raw, so both replay
+        // branches below - and any sink added later - are covered by default.
+        // Of the two, only console.log() is actually injectable; tl.error()
+        // escapes CR/LF and wraps the text in an outer task.issue command.
+        // Pipeline-feature gated enforcement, plus always-on detection telemetry - see
+        // sanitizeDockerErrlineForLog in vsoCommandSanitizer.ts for rollout rationale.
         command.on("errline", line => {
-            errlines.push(line);
+            errlines.push(sanitizeDockerErrlineForLog(line, "Docker"));
         });
         
         const hideDockerExecTaskLogIssueErrorOutput = tl.getPipelineFeature("hideDockerExecTaskLogIssueErrorOutput");
 
-        return command.exec(options).fail(error => {
+        return command.exec(options).catch(error => {
             if (dockerHostVar) {
                 tl.warning(tl.loc('DockerHostVariableWarning', dockerHostVar));
             }
@@ -381,9 +402,43 @@ export default class ContainerConnection {
 
     private isPathInTempDirectory(path): boolean {
         let tempDir = this.getTempDirectory();
+
+        if (tl.getPipelineFeature(DOCKER_CONFIG_CANONICAL_PATH_CONTAINMENT_PIPELINE_FEATURE)) {
+            return this.isCanonicalPathInTempDirectory(path, tempDir);
+        }
+
         let result = path && path.startsWith(tempDir);
         if (!result) {
             tl.debug(tl.loc('PathIsNotInTempDirectory', path, tempDir));
+        }
+
+        return result;
+    }
+
+    private isCanonicalPathInTempDirectory(candidatePath: string, tempDir: string): boolean {
+        if (!candidatePath) {
+            tl.debug(tl.loc('PathIsNotInTempDirectory', candidatePath, tempDir));
+            return false;
+        }
+
+        let resolvedCandidate: string;
+        let resolvedTempDir: string;
+        try {
+            resolvedCandidate = fs.realpathSync(candidatePath);
+            resolvedTempDir = fs.realpathSync(tempDir);
+        } catch (err) {
+            tl.debug(`Unable to resolve canonical path for containment check: ${err && err.code ? err.code : err}`);
+            tl.debug(tl.loc('PathIsNotInTempDirectory', candidatePath, tempDir));
+            return false;
+        }
+
+        const rel = path.relative(resolvedTempDir, resolvedCandidate);
+        const result = rel !== ''
+            && rel !== '..'
+            && !rel.startsWith('..' + path.sep)
+            && !path.isAbsolute(rel);
+        if (!result) {
+            tl.debug(tl.loc('PathIsNotInTempDirectory', candidatePath, tempDir));
         }
 
         return result;

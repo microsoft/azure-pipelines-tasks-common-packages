@@ -2,6 +2,7 @@
 import * as tl from "azure-pipelines-task-lib/task";
 import * as fs from 'fs';
 import ContainerConnection from "./containerconnection";
+import { sanitizeDockerErrlineForLog, createDockerExecSyncOutputOptions, DOCKER_ERRLINE_SANITIZATION_PIPELINE_FEATURE } from "./vsoCommandSanitizer";
 
 const reservedImageName = "scratch";
 
@@ -91,14 +92,14 @@ export function getBaseImageName(dockerFileContent: string): string {
 
         return baseImage.includes("$") // In this case the base image has an argument and we don't know what its real value is
             ? null
-            : sanityzeBaseImage(baseImage);
+            : sanitizeBaseImage(baseImage);
     } catch (error) {
         tl.debug(`An error ocurred getting the base image name. ${error.message}`);
         return null;
     }
 }
 
-function sanityzeBaseImage(baseImage: string): string {
+function sanitizeBaseImage(baseImage: string): string {
     if (!baseImage){
         return null;
     }
@@ -237,7 +238,12 @@ export function getImageIdFromBuildOutput(output: string): string {
 
     return "";
 }
-export function getBaseImageDetialsFromDockerFIle(dockerFileContentPath: string, connection?: ContainerConnection):baseImageDetails {
+/**
+ * Resolves the lowest-level base image in the Dockerfile.
+ * Returns its image:tag and algorithm-qualified digest, if matched.
+ * Returns null if not matched.
+ */
+export function getBaseImageDetailsFromDockerFile(dockerFileContentPath: string): baseImageDetails {
     // This method checks if there is FROM image@sha256:digest present in Dockerfile
     // if matched it returns digest
     // if not, it returns null
@@ -277,28 +283,26 @@ export function getBaseImageDetialsFromDockerFIle(dockerFileContentPath: string,
                     : prospectImageName;
             }
         }
-        baseImageDetails.name = baseImage.includes("$") ? null : sanityzeBaseImage(baseImage);// In this case the base image has an argument and we don't know what its real value is         
+        baseImageDetails.name = baseImage.includes("$") ? null : sanitizeBaseImage(baseImage);// In this case the base image has an argument and we don't know what its real value is
 
-        if (!connection) {
-            tl.debug("Image digest couldn't be extracted because no connection was found.");
-            return baseImageDetails;
-        }
-        else {
-            let baseImageData = baseImage.split('@');
-            if (baseImageData.length > 1) {
-                let digest = baseImageData[1].split(':');
-                if (digest.length > 1) {
-                    baseImageDetails.digest = digest[1];
-                }
-            } else {
-                baseImageDetails.digest = null;
+        let baseImageData = baseImage.split('@');
+        if (baseImageData.length > 1) {
+            let digest = baseImageData[1].split(':');
+            if (digest.length > 1) {
+                baseImageDetails.digest = baseImageData[1];
             }
+        } else {
+            baseImageDetails.digest = null;
         }
         return baseImageDetails;
     } catch (error) {
         tl.debug(`An error ocurred getting the base image details. ${error.message}`);
         return null;
     }
+}
+/** @deprecated Use getBaseImageDetailsFromDockerFile; parsing does not require a connection. */
+export function getBaseImageDetialsFromDockerFIle(dockerFileContentPath: string, connection?: ContainerConnection): baseImageDetails {
+    return getBaseImageDetailsFromDockerFile(dockerFileContentPath);
 }
 export class baseImageDetails{
     name: string;
@@ -308,19 +312,31 @@ function runPullImageCommand(connection: ContainerConnection, imageName: string)
     let pullCommand = connection.createCommand();
     pullCommand.arg("pull");
     pullCommand.arg(imageName);
-    let pullResult = pullCommand.execSync();
+    // execSync() sanitizes the copy written to outStream/errStream through
+    // externalOutput, but returns raw stdout/stderr for parsing. Neutralize
+    // ##vso[ markers in the raw stderr before replaying it through tl.debug() -
+    // same reasoning as the errline capture in containerconnection.ts.
+    // createDockerExecSyncOutputOptions mirrors sanitizeDockerErrlineForLog's feature gate,
+    // so task-lib's detection telemetry always fires here too, even while enforcement is off.
+    const sanitizeDockerErrlineEnabled = tl.getPipelineFeature(DOCKER_ERRLINE_SANITIZATION_PIPELINE_FEATURE);
+    let pullResult = pullCommand.execSync({ externalOutput: createDockerExecSyncOutputOptions(sanitizeDockerErrlineEnabled) });
     if (pullResult.stderr && pullResult.stderr != "") {
-        tl.debug(`An error was found pulling the image ${imageName}, the command output was ${pullResult.stderr}`);
+        // skipTaskLibTelemetry: the live stream above already reported this same
+        // output to task-lib's detection telemetry - see sanitizeDockerErrlineForLog.
+        tl.debug(`An error was found pulling the image ${imageName}, the command output was ${sanitizeDockerErrlineForLog(pullResult.stderr, "Docker", { skipTaskLibTelemetry: true })}`);
     }
 }
 function runInspectImageCommand(connection: ContainerConnection, imageName): any {
         let inspectCommand = connection.createCommand();
         inspectCommand.arg("inspect");
         inspectCommand.arg(imageName);
-        let inspectResult = inspectCommand.execSync();
+        const sanitizeDockerErrlineEnabled = tl.getPipelineFeature(DOCKER_ERRLINE_SANITIZATION_PIPELINE_FEATURE);
+        let inspectResult = inspectCommand.execSync({ externalOutput: createDockerExecSyncOutputOptions(sanitizeDockerErrlineEnabled) });
 
         if (inspectResult.stderr && inspectResult.stderr != "") {
-            tl.debug(`An error was found inspecting the image ${imageName}, the command output was ${inspectResult.stderr}`);
+            // skipTaskLibTelemetry: the live stream above already reported this same
+            // output to task-lib's detection telemetry - see sanitizeDockerErrlineForLog.
+            tl.debug(`An error was found inspecting the image ${imageName}, the command output was ${sanitizeDockerErrlineForLog(inspectResult.stderr, "Docker", { skipTaskLibTelemetry: true })}`);
             return null;
         }
 

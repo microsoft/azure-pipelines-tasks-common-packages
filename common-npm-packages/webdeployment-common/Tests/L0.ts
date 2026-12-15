@@ -10,8 +10,11 @@ import { runL1JsonVarSubV2Tests } from "./L1JsonVarSubV2";
 import { runL1ValidateFileEncodingTests } from "./L1ValidateFileEncoding";
 import { runParameterParserUtilityTests } from "./L0ParameterParserUtility";
 import { runL1ZipUtilityTests } from "./L1ZipUtility";
+import { runL1SecureMSDeployTests } from "./L1SecureMSDeploy";
+import { runFileDiagnosticsTests } from "./L0FileDiagnostics";
 
 describe('Web deployment common tests', () => {
+    describe('File diagnostics', runFileDiagnosticsTests);
     describe('GetMSDeployCmdArgs tests', runGetMSDeployCmdArgsTests);
     describe('GetWebDeployErrorCode tests', runGetWebDeployErrorCodeTests);
     describe('SecureMSDeployValidation tests', runSecureMSDeployValidationTests);
@@ -27,4 +30,5 @@ describe('Web deployment common tests', () => {
     describe("L1ValidateFileEncoding tests", runL1ValidateFileEncodingTests);
     describe("ParameterParserUtility tests", runParameterParserUtilityTests);
     describe("ZipUtility tests", runL1ZipUtilityTests);
+    describe("L1SecureMSDeploy tests", runL1SecureMSDeployTests);
 });
