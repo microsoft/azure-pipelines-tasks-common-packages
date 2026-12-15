@@ -7,6 +7,7 @@ import { runAcrProviderHostValidationTests } from './acrProviderHostValidationTe
 import { runAcrAuthenticationCompatibilityTests } from './acrAuthenticationCompatibilityTests';
 import { runBaseImageDetailsTests } from './baseImageDetailsTests';
 import { runBaseImageNameTests } from './baseImageNameTests';
+import { runContainerConnectionPathContainmentTests } from './containerConnectionPathContainmentTests';
 
 describe('docker-common suite', () => {
     describe('Docker command output sanitization', runDockerCommandSanitizationTests);
@@ -18,4 +19,5 @@ describe('docker-common suite', () => {
     describe('ACR authentication compatibility', runAcrAuthenticationCompatibilityTests);
     describe('Base image details behavior', runBaseImageDetailsTests);
     describe('Base image name Dockerfile parsing', runBaseImageNameTests);
+    describe('ContainerConnection path containment', runContainerConnectionPathContainmentTests);
 });
