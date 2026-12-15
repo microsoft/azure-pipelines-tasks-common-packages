@@ -10,6 +10,7 @@ import * as tl from "azure-pipelines-task-lib/task";
 import ContainerConnection, {
     DOCKER_CONFIG_CANONICAL_PATH_CONTAINMENT_PIPELINE_FEATURE
 } from "../containerconnection";
+import RegistryServerAuthenticationToken from "../registryauthenticationprovider/registryauthenticationtoken";
 
 export function runContainerConnectionPathContainmentTests() {
 
@@ -174,6 +175,70 @@ export function runContainerConnectionPathContainmentTests() {
                 assert.strictEqual(callIsPathInTempDirectory(linkedFile), true,
                     "legacy state intentionally reproduces the symlink bypass - startsWith() " +
                     "only checks the literal path text, not where the link resolves");
+            });
+        });
+
+        describe('through open() and close() with DOCKER_CONFIG pointing at an escaping link', () => {
+            const originalDockerConfig = process.env['DOCKER_CONFIG'];
+            const outsideConfigContent = '{"auths":{}}';
+            let linkDir: string;
+            let outsideConfigFile: string;
+
+            function createToken(): RegistryServerAuthenticationToken {
+                return new RegistryServerAuthenticationToken('user', 'pass', 'testregistry.example.io', 'user@example.com', 'VSTS');
+            }
+
+            function listDockerConfigDirs(): string[] {
+                return fs.readdirSync(tempRoot).filter(name => name.startsWith('DockerConfig_') && name !== 'DockerConfig_link');
+            }
+
+            beforeEach(() => {
+                const linkedFile = createEscapingLink();
+                linkDir = path.dirname(linkedFile);
+                outsideConfigFile = path.join(outsideRoot, 'config.json');
+                fs.writeFileSync(outsideConfigFile, outsideConfigContent);
+                process.env['DOCKER_CONFIG'] = linkDir;
+            });
+
+            afterEach(() => {
+                if (originalDockerConfig === undefined) {
+                    delete process.env['DOCKER_CONFIG'];
+                }
+                else {
+                    process.env['DOCKER_CONFIG'] = originalDockerConfig;
+                }
+            });
+
+            it('flag ON: does not touch the config behind the link, and close() cleans up only its own config', () => {
+                setFlag(true);
+                const connection = new ContainerConnection(false);
+
+                connection.open(undefined, createToken(), true);
+
+                assert.strictEqual(fs.readFileSync(outsideConfigFile, 'utf-8'), outsideConfigContent,
+                    "the config reached through the link must not be modified");
+                const newConfigDirs = listDockerConfigDirs();
+                assert.strictEqual(newConfigDirs.length, 1, "a fresh DockerConfig_<ts> directory should be created in temp");
+                assert.ok(fs.readFileSync(path.join(tempRoot, newConfigDirs[0], 'config.json'), 'utf-8').indexOf('testregistry.example.io') >= 0);
+                assert.notStrictEqual(process.env['DOCKER_CONFIG'], linkDir);
+
+                connection.close(true);
+
+                assert.ok(fs.existsSync(outsideConfigFile), "close() must not delete anything behind the link");
+                assert.strictEqual(fs.readFileSync(outsideConfigFile, 'utf-8'), outsideConfigContent);
+                assert.strictEqual(listDockerConfigDirs().length, 0, "the DockerConfig_<ts> directory created by open() should be removed");
+                assert.ok(!process.env['DOCKER_CONFIG'], "DOCKER_CONFIG should be cleared");
+            });
+
+            it('flag OFF (legacy): open() writes the credential through the link into the outside config', () => {
+                setFlag(false);
+                const connection = new ContainerConnection(false);
+
+                connection.open(undefined, createToken(), true);
+
+                assert.ok(fs.readFileSync(outsideConfigFile, 'utf-8').indexOf('testregistry.example.io') >= 0,
+                    "legacy state intentionally writes through the link; this documents what the flag prevents");
+                assert.strictEqual(listDockerConfigDirs().length, 0);
             });
         });
     });
