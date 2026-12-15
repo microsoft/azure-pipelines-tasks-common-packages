@@ -188,6 +188,11 @@ export function runContainerConnectionPathContainmentTests() {
                 return new RegistryServerAuthenticationToken('user', 'pass', 'testregistry.example.io', 'user@example.com', 'VSTS');
             }
 
+            function hasRegistryAuth(configFile: string): boolean {
+                const config = JSON.parse(fs.readFileSync(configFile, 'utf-8'));
+                return !!(config.auths && config.auths['testregistry.example.io']);
+            }
+
             function listDockerConfigDirs(): string[] {
                 return fs.readdirSync(tempRoot).filter(name => name.startsWith('DockerConfig_') && name !== 'DockerConfig_link');
             }
@@ -219,7 +224,7 @@ export function runContainerConnectionPathContainmentTests() {
                     "the config reached through the link must not be modified");
                 const newConfigDirs = listDockerConfigDirs();
                 assert.strictEqual(newConfigDirs.length, 1, "a fresh DockerConfig_<ts> directory should be created in temp");
-                assert.ok(fs.readFileSync(path.join(tempRoot, newConfigDirs[0], 'config.json'), 'utf-8').indexOf('testregistry.example.io') >= 0);
+                assert.ok(hasRegistryAuth(path.join(tempRoot, newConfigDirs[0], 'config.json')));
                 assert.notStrictEqual(process.env['DOCKER_CONFIG'], linkDir);
 
                 connection.close(true);
@@ -236,7 +241,7 @@ export function runContainerConnectionPathContainmentTests() {
 
                 connection.open(undefined, createToken(), true);
 
-                assert.ok(fs.readFileSync(outsideConfigFile, 'utf-8').indexOf('testregistry.example.io') >= 0,
+                assert.ok(hasRegistryAuth(outsideConfigFile),
                     "legacy state intentionally writes through the link; this documents what the flag prevents");
                 assert.strictEqual(listDockerConfigDirs().length, 0);
             });
