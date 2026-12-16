@@ -2,6 +2,7 @@ import tl = require('azure-pipelines-task-lib/task');
 import { IExecOptions } from 'azure-pipelines-task-lib/toolrunner';
 import fs = require('fs');
 import path = require('path');
+import stream = require('stream');
 import { spawn } from 'child_process';
 
 import { copySetParamFileIfItExists, isMSDeployPackage } from './utility'; 
@@ -174,6 +175,8 @@ async function executeMSDeploy(msDeployCmdArgs: string, msDeployFullPath: string
         const errorFile = path.join(tl.getVariable('System.DefaultWorkingDirectory'), ERROR_FILE_NAME);
         const fd = fs.openSync(errorFile, "w");
         const errorStream = fs.createWriteStream("", { fd: fd });
+        // Default false => MSDeploy output is filtered for ##vso[ markers. Set true only to roll back.
+        const filterExternalOutput = !tl.getPipelineFeature('DisableWebDeploymentExternalOutputFilter');
 
         let msDeployError = null;
 
@@ -201,7 +204,7 @@ async function executeMSDeploy(msDeployCmdArgs: string, msDeployFullPath: string
                 }
             }
             if (compatibilityFixEnabled) {
-                await executeSecureMSDeploy(msDeployFullPath, msDeployCmdArgsArray, errorStream);
+                await executeSecureMSDeploy(msDeployFullPath, msDeployCmdArgsArray, errorStream, filterExternalOutput);
             } else {
                 let options: IExecOptions;
                 let toolPath: string;
@@ -213,9 +216,20 @@ async function executeMSDeploy(msDeployCmdArgs: string, msDeployFullPath: string
                         throw new Error('Secure MSDeploy execution could not resolve a space-free path for msdeploy.exe. ' +
                             'The deployment was stopped instead of falling back to shell-based execution.');
                     }
-                    options = { failOnStdErr: true, errStream: errorStream, windowsVerbatimArguments: true };
+                    options = {
+                        failOnStdErr: true,
+                        errStream: errorStream,
+                        windowsVerbatimArguments: true,
+                        ...(filterExternalOutput ? { externalOutput: { source: 'childProcess' } } : {})
+                    };
                 } else {
-                    options = { failOnStdErr: true, errStream: errorStream, windowsVerbatimArguments: true, shell: true };
+                    options = {
+                        failOnStdErr: true,
+                        errStream: errorStream,
+                        windowsVerbatimArguments: true,
+                        shell: true,
+                        ...(filterExternalOutput ? { externalOutput: { source: 'childProcess' } } : {})
+                    };
                     toolPath = "msdeploy";
                 }
                 await tl.exec(toolPath, msDeployCmdArgsArray, options);
@@ -229,7 +243,7 @@ async function executeMSDeploy(msDeployCmdArgs: string, msDeployFullPath: string
     });
 }
 
-function executeSecureMSDeploy(toolPath: string, args: string[], errorStream: fs.WriteStream): Promise<void> {
+function executeSecureMSDeploy(toolPath: string, args: string[], errorStream: fs.WriteStream, filterExternalOutput: boolean): Promise<void> {
     if (/["\r\n]/.test(toolPath)) {
         throw new Error('Invalid character in MSDeploy executable path: double quotes and newlines are not allowed.');
     }
@@ -242,16 +256,31 @@ function executeSecureMSDeploy(toolPath: string, args: string[], errorStream: fs
             shell: false
         });
         let wroteToStdErr = false;
-        child.stdout.on('data', (data: Buffer) => process.stdout.write(data));
-        child.stderr.on('data', (data: Buffer) => {
-            wroteToStdErr = true;
-            errorStream.write(data);
-        });
+        const filterStreams: stream.Readable[] = [];
+        if (filterExternalOutput) {
+            const stdoutFilter = tl.createExternalOutputStream({ source: 'childProcess' });
+            const stderrFilter = tl.createExternalOutputStream({ source: 'childProcess', destination: errorStream });
+            filterStreams.push(stdoutFilter, stderrFilter);
+            stdoutFilter.on('error', reject);
+            stderrFilter.on('error', reject);
+            child.stdout.pipe(stdoutFilter);
+            child.stderr.on('data', () => { wroteToStdErr = true; });
+            child.stderr.pipe(stderrFilter);
+        } else {
+            child.stdout.on('data', (data: Buffer) => process.stdout.write(data));
+            child.stderr.on('data', (data: Buffer) => {
+                wroteToStdErr = true;
+                errorStream.write(data);
+            });
+        }
         child.stdout.on('error', reject);
         child.stderr.on('error', reject);
         // Spawn errors include spawnargs; do not propagate credential-bearing metadata to task logs.
         child.on('error', (error: Error) => reject(new Error(error.message)));
-        child.on('close', (code: number | null, signal: string | null) => {
+        child.on('close', async (code: number | null, signal: string | null) => {
+            // Ensure filtered bytes reach their destinations before the caller ends errorStream.
+            await Promise.all(filterStreams.map(s => s.readableEnded || s.destroyed ? null :
+                new Promise(r => { s.once('end', r); s.once('close', r); s.once('error', r); })));
             if (signal) {
                 reject(new Error(`MSDeploy was terminated by signal ${signal}.`));
             } else if (code !== 0) {

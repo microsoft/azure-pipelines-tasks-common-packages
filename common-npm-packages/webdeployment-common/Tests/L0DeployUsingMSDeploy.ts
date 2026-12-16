@@ -15,6 +15,7 @@ import { DeployUsingMSDeploy, executeWebDeploy } from "../deployusingmsdeploy";
 import { Package } from "../packageUtility";
 
 const WebDeploymentCompatibilityFixEnabled = "WebDeploymentCompatibilityFixEnabled";
+const DisableWebDeploymentExternalOutputFilter = "DisableWebDeploymentExternalOutputFilter";
 
 export function runDeployUsingMSDeployTests(): void {
     let sandbox: sinon.SinonSandbox;
@@ -57,6 +58,8 @@ export function runDeployUsingMSDeployTests(): void {
                     if (stderrOutput) {
                         child.stderr.write(stderrOutput);
                     }
+                    child.stdout.end();
+                    child.stderr.end();
                     child.emit("close", code, exitSignal);
                 }),
                 (error: Error) => setImmediate(() => child.emit("error", error)));
@@ -72,10 +75,11 @@ export function runDeployUsingMSDeployTests(): void {
         tl.rmRF(workingDirectory);
     });
 
-    function stubSecureFlag(enabled: boolean, compatibilityEnabled: boolean = false): void {
+    function stubSecureFlag(enabled: boolean, compatibilityEnabled: boolean = false, disableOutputFilter: boolean = false): void {
         featureStub.callsFake((feature: string) => {
             return feature === "SecureMSDeployCommandExecution" ? enabled
-                : feature === WebDeploymentCompatibilityFixEnabled ? compatibilityEnabled : false;
+                : feature === WebDeploymentCompatibilityFixEnabled ? compatibilityEnabled
+                : feature === DisableWebDeploymentExternalOutputFilter ? disableOutputFilter : false;
         });
     }
 
@@ -118,7 +122,7 @@ export function runDeployUsingMSDeployTests(): void {
             assert.strictEqual(legacyExecStub.called, false);
             assert.strictEqual(spawnStub.callCount, execStub.callCount);
         } else {
-            assert.deepStrictEqual(Object.keys(options).sort(), ["errStream", "failOnStdErr", "shell", "windowsVerbatimArguments"]);
+            assert.deepStrictEqual(Object.keys(options).sort(), ["errStream", "externalOutput", "failOnStdErr", "shell", "windowsVerbatimArguments"]);
             assert.strictEqual(options.failOnStdErr, true);
             assert.ok(options.errStream instanceof fs.WriteStream);
             assert.strictEqual(spawnStub.called, false);
@@ -465,8 +469,8 @@ export function runDeployUsingMSDeployTests(): void {
                         assert.strictEqual(execStub.firstCall.args[0], secureEnabled ? shortToolPath : "msdeploy");
                         const options = execStub.firstCall.args[2] as IExecOptions;
                         assert.deepStrictEqual(Object.keys(options).sort(), secureEnabled
-                            ? ["errStream", "failOnStdErr", "windowsVerbatimArguments"]
-                            : ["errStream", "failOnStdErr", "shell", "windowsVerbatimArguments"]);
+                            ? ["errStream", "externalOutput", "failOnStdErr", "windowsVerbatimArguments"]
+                            : ["errStream", "externalOutput", "failOnStdErr", "shell", "windowsVerbatimArguments"]);
                         assert.strictEqual(options.failOnStdErr, true);
                         assert.strictEqual(options.windowsVerbatimArguments, true);
                         assert.strictEqual(options.shell, secureEnabled ? undefined : true);
@@ -507,7 +511,7 @@ export function runDeployUsingMSDeployTests(): void {
                 assert.strictEqual(toolPath, regularToolPath);
                 assert.deepStrictEqual(args, expectedArguments("package.zip"));
                 if (!values[i]) {
-                    assert.deepStrictEqual(Object.keys(options).sort(), ["errStream", "failOnStdErr", "windowsVerbatimArguments"]);
+                    assert.deepStrictEqual(Object.keys(options).sort(), ["errStream", "externalOutput", "failOnStdErr", "windowsVerbatimArguments"]);
                     assert.strictEqual(options.windowsVerbatimArguments, true);
                     assert.strictEqual(options.failOnStdErr, true);
                     assert.strictEqual(options.shell, undefined);
@@ -539,7 +543,7 @@ export function runDeployUsingMSDeployTests(): void {
             assert.strictEqual(legacyExecStub.firstCall.args[0], toolPath);
             assert.deepStrictEqual(legacyExecStub.firstCall.args[1], expectedArguments("package.zip"));
             const options = legacyExecStub.firstCall.args[2] as IExecOptions;
-            assert.deepStrictEqual(Object.keys(options).sort(), ["errStream", "failOnStdErr", "windowsVerbatimArguments"]);
+            assert.deepStrictEqual(Object.keys(options).sort(), ["errStream", "externalOutput", "failOnStdErr", "windowsVerbatimArguments"]);
             assert.strictEqual(options.shell, undefined);
             assert.strictEqual(options.windowsVerbatimArguments, true);
             assert.strictEqual(options.failOnStdErr, true);
@@ -566,6 +570,57 @@ export function runDeployUsingMSDeployTests(): void {
             assert.strictEqual(logStub.getCalls().filter(call => call.args[0] === telemetry).length, 3);
             assert.strictEqual(process.env.PATH, originalPath);
         });
+    }
+
+    for (const disableOutputFilter of [false, true]) {
+        const injected = "Deleting file: wwwroot\\" + "#".repeat(20) + "vso[task.setvariable variable=X]1\n";
+
+        it(`should ${disableOutputFilter ? "pass through" : "neutralize"} ##vso[ markers in spawned MSDeploy stdout and stderr when filter disable=${disableOutputFilter}`, async () => {
+            stubSecureFlag(true, true, disableOutputFilter);
+            stdoutOutput = injected;
+            stderrOutput = injected;
+            stubErrorFileLookup();
+            const written: Buffer[] = [];
+            sandbox.stub(process.stdout, "write").callsFake((data: any) => {
+                written.push(Buffer.from(data));
+                return true;
+            });
+            sandbox.stub(msDeployUtility, "getWebDeployArgumentsString").resolves(expectedArguments("package.zip").join(" "));
+
+            const result = await executeWebDeploy({ package: null, appName: "webapp_name" });
+
+            sandbox.restore();
+            const stdout = Buffer.concat(written).toString().split(/(?<=\n)/)
+                .filter(line => line.startsWith("Deleting file:")).join("");
+            assert.strictEqual(result.isSuccess, false);
+            if (disableOutputFilter) {
+                assert.strictEqual(stdout, injected);
+                assert.strictEqual(result.error, injected);
+            } else {
+                assert.ok(stdout.startsWith("Deleting file: wwwroot\\"), stdout);
+                assert.strictEqual(stdout.includes("##vso["), false, stdout);
+                assert.strictEqual(result.error.includes("##vso["), false, result.error);
+                assert.ok(result.error.startsWith("Deleting file: wwwroot\\"));
+            }
+        });
+
+        for (const secureEnabled of [false, true]) {
+            it(`should ${disableOutputFilter ? "omit" : "add"} externalOutput for tl.exec with secure=${secureEnabled} when filter disable=${disableOutputFilter}`, async () => {
+                shortPathStub.returns(regularToolPath);
+                stubSecureFlag(secureEnabled, false, disableOutputFilter);
+                sandbox.stub(msDeployUtility, "getWebDeployArgumentsString").resolves(expectedArguments("package.zip").join(" "));
+
+                const result = await executeWebDeploy({ package: null, appName: "webapp_name" });
+
+                assert.strictEqual(result.isSuccess, true);
+                const options = legacyExecStub.firstCall.args[2] as IExecOptions;
+                if (disableOutputFilter) {
+                    assert.strictEqual("externalOutput" in options, false);
+                } else {
+                    assert.deepStrictEqual(options.externalOutput, { source: "childProcess" });
+                }
+            });
+        }
     }
 
     for (const toolPath of ['C:\\Bad"Path\\msdeploy.exe', "C:\\Bad\rPath\\msdeploy.exe", "C:\\Bad\nPath\\msdeploy.exe"]) {
