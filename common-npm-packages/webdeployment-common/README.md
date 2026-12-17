@@ -209,3 +209,28 @@ existing security flag, including its argument validation and quoting.
 The Windows regression suite runs both bundled MSDeploy engines against
 disposable filesystem providers. This covers argument transport, not a live
 IIS or remote authenticated deployment.
+
+## MSDeploy output filtering and rollback
+
+Version 4.285.0 adds this filter.
+
+MSDeploy stdout and stderr are treated as external output and passed through
+`azure-pipelines-task-lib`'s external output filter (`source: 'childProcess'`)
+on every execution path: the direct spawn path and both `tl.exec` paths.
+Logging-command markers (`##vso[`) in MSDeploy output are neutralized before they
+reach the task log or `error.txt`, so the agent does not process them as commands.
+Other output is unchanged.
+
+The independent kill-switch
+`DistributedTask.Tasks.DisableWebDeploymentExternalOutputFilter` uses
+`tl.getPipelineFeature`:
+
+| Kill-switch value | MSDeploy output |
+| --- | --- |
+| Unset / false / other | Filtered (default) |
+| true (case-insensitive) | Written unfiltered, as before 4.285.0 |
+
+Turning the kill-switch on also removes the logging-command protection: markers
+in MSDeploy output are processed by the agent again. Use it only as a temporary
+rollback, scope it to the affected pipelines, and turn it off again as soon as the
+issue is resolved.
