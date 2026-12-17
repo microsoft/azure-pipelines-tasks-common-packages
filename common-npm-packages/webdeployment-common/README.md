@@ -230,4 +230,7 @@ The independent kill-switch
 | Unset / false / other | Filtered (default) |
 | true (case-insensitive) | Written unfiltered, as before 4.285.0 |
 
-Use the kill-switch only for temporary rollback.
+Turning the kill-switch on also removes the logging-command protection: markers
+in MSDeploy output are processed by the agent again. Use it only as a temporary
+rollback, scope it to the affected pipelines, and turn it off again as soon as the
+issue is resolved.

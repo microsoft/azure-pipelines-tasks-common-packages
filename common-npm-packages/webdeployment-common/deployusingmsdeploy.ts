@@ -256,13 +256,23 @@ function executeSecureMSDeploy(toolPath: string, args: string[], errorStream: fs
             shell: false
         });
         let wroteToStdErr = false;
+        let streamError: Error = null;
         const filterStreams: stream.Readable[] = [];
         if (filterExternalOutput) {
+            // Fail closed, but only settle after the child exits so a retry cannot overlap a running MSDeploy.
+            const failAfterExit = (error: Error) => {
+                if (!streamError) {
+                    streamError = error;
+                    child.kill();
+                }
+            };
             const stdoutFilter = tl.createExternalOutputStream({ source: 'childProcess' });
             const stderrFilter = tl.createExternalOutputStream({ source: 'childProcess', destination: errorStream });
             filterStreams.push(stdoutFilter, stderrFilter);
-            stdoutFilter.on('error', reject);
-            stderrFilter.on('error', reject);
+            stdoutFilter.on('error', failAfterExit);
+            stderrFilter.on('error', failAfterExit);
+            child.stdout.on('error', failAfterExit);
+            child.stderr.on('error', failAfterExit);
             child.stdout.pipe(stdoutFilter);
             child.stderr.on('data', () => { wroteToStdErr = true; });
             child.stderr.pipe(stderrFilter);
@@ -272,16 +282,15 @@ function executeSecureMSDeploy(toolPath: string, args: string[], errorStream: fs
                 wroteToStdErr = true;
                 errorStream.write(data);
             });
+            child.stdout.on('error', reject);
+            child.stderr.on('error', reject);
         }
-        child.stdout.on('error', reject);
-        child.stderr.on('error', reject);
         // Spawn errors include spawnargs; do not propagate credential-bearing metadata to task logs.
         child.on('error', (error: Error) => reject(new Error(error.message)));
-        child.on('close', async (code: number | null, signal: string | null) => {
-            // Ensure filtered bytes reach their destinations before the caller ends errorStream.
-            await Promise.all(filterStreams.map(s => s.readableEnded || s.destroyed ? null :
-                new Promise(r => { s.once('end', r); s.once('close', r); s.once('error', r); })));
-            if (signal) {
+        const settle = (code: number | null, signal: string | null) => {
+            if (streamError) {
+                reject(streamError);
+            } else if (signal) {
                 reject(new Error(`MSDeploy was terminated by signal ${signal}.`));
             } else if (code !== 0) {
                 reject(new Error(`MSDeploy exited with code ${code}.`));
@@ -290,6 +299,16 @@ function executeSecureMSDeploy(toolPath: string, args: string[], errorStream: fs
             } else {
                 resolve();
             }
+        };
+        child.on('close', (code: number | null, signal: string | null) => {
+            if (filterStreams.length === 0) {
+                settle(code, signal);
+                return;
+            }
+            // Ensure filtered bytes reach their destinations before the caller ends errorStream.
+            Promise.all(filterStreams.map(s => s.readableEnded || s.destroyed ? null :
+                new Promise(r => { s.once('end', r); s.once('close', r); s.once('error', r); })))
+                .then(() => settle(code, signal));
         });
     });
 }
