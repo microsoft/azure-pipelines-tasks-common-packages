@@ -14,6 +14,10 @@ import { sanitizeDockerErrlineForLog } from "./vsoCommandSanitizer";
 
 tl.setResourcePath(path.join(__dirname, 'module.json'), true);
 
+
+export const DOCKER_CONFIG_CANONICAL_PATH_CONTAINMENT_PIPELINE_FEATURE =
+    "EnableDockerConfigCanonicalPathContainment";
+
 export default class ContainerConnection {
     private dockerPath: string;
     protected hostUrl: string;
@@ -398,9 +402,43 @@ export default class ContainerConnection {
 
     private isPathInTempDirectory(path): boolean {
         let tempDir = this.getTempDirectory();
+
+        if (tl.getPipelineFeature(DOCKER_CONFIG_CANONICAL_PATH_CONTAINMENT_PIPELINE_FEATURE)) {
+            return this.isCanonicalPathInTempDirectory(path, tempDir);
+        }
+
         let result = path && path.startsWith(tempDir);
         if (!result) {
             tl.debug(tl.loc('PathIsNotInTempDirectory', path, tempDir));
+        }
+
+        return result;
+    }
+
+    private isCanonicalPathInTempDirectory(candidatePath: string, tempDir: string): boolean {
+        if (!candidatePath) {
+            tl.debug(tl.loc('PathIsNotInTempDirectory', candidatePath, tempDir));
+            return false;
+        }
+
+        let resolvedCandidate: string;
+        let resolvedTempDir: string;
+        try {
+            resolvedCandidate = fs.realpathSync(candidatePath);
+            resolvedTempDir = fs.realpathSync(tempDir);
+        } catch (err) {
+            tl.debug(`Unable to resolve canonical path for containment check: ${err && err.code ? err.code : err}`);
+            tl.debug(tl.loc('PathIsNotInTempDirectory', candidatePath, tempDir));
+            return false;
+        }
+
+        const rel = path.relative(resolvedTempDir, resolvedCandidate);
+        const result = rel !== ''
+            && rel !== '..'
+            && !rel.startsWith('..' + path.sep)
+            && !path.isAbsolute(rel);
+        if (!result) {
+            tl.debug(tl.loc('PathIsNotInTempDirectory', candidatePath, tempDir));
         }
 
         return result;
