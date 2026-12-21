@@ -41,17 +41,23 @@ export default class RegistryServerAuthenticationToken {
     }
 
     public getDockerConfig(): string {
-        var authenticationToken = Buffer.from(this.username + ":" + this.password).toString('base64')
-        console.log("##vso[task.setvariable variable=CONTAINER_AUTHENTICATIONTOKEN;issecret=true;]" + authenticationToken);
+        const authenticationToken = this.getMaskedAuthenticationToken();
         var auths = util.format('{"auths": { "%s": {"auth": "%s", "email": "%s" } }, "HttpHeaders":{"X-Meta-Source-Client":"%s"} }', this.registry, authenticationToken, this.email, this.xMetaSourceClient);
         return auths;
     }
 
     public getDockerAuth(): string {
-        var authenticationToken = Buffer.from(this.username + ":" + this.password).toString('base64')
-        console.log("##vso[task.setvariable variable=CONTAINER_AUTHENTICATIONTOKEN;issecret=true;]" + authenticationToken);
+        const authenticationToken = this.getMaskedAuthenticationToken();
         let auth = util.format('{ "%s": {"auth": "%s", "email": "%s" } }', this.registry, authenticationToken, this.email);
         return auth;
+    }
+
+    // The encoded credentials are only registered for log masking. Publishing them as a
+    // pipeline variable would make them available to every later step in the job.
+    private getMaskedAuthenticationToken(): string {
+        const authenticationToken = Buffer.from(this.username + ":" + this.password).toString('base64');
+        tl.setSecret(authenticationToken);
+        return authenticationToken;
     }
 }
 
