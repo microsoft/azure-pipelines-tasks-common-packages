@@ -1,4 +1,5 @@
 import * as assert from "assert";
+import * as ltx from "ltx";
 import * as mocker from "azure-pipelines-task-lib/lib-mocker";
 import { INuGetXmlHelper } from "../../nuget/INuGetXmlHelper";
 import { InternalAuthInfo, IPackageSourceBase, IPackageSource, NuGetExtendedAuthInfo } from "../../nuget/Authentication";
@@ -267,6 +268,108 @@ not xml
         helper.RemoveSourceFromNuGetConfig("Feed with spaces");
 
         done();
+    });
+
+    describe("NuGetExeXmlHelper credential substitution", () => {
+        const sourceName = "1 Team & _x0020_";
+        const encodedName = "_x0031__x0020_Team_x0020__x0026__x0020__x005F_x0020_";
+        const sourceUrl = "https://packages.example/feed";
+        const existingMarker = "password-733b11bd-d341-40d8-afcf-b32d5ce6f23a";
+        const actualPassword = `dummy&<"'$&`;
+        let cliConfig: string;
+        let configFile: string;
+
+        function addSource(root: string, updateConfig?: (config: ltx.Element, tempPassword: string) => void,
+            addMarkerComment = false): void {
+            mocker.registerMock("fs", {
+                readFileSync: () => configFile,
+                writeFileSync: (_path: string, contents: string) => { configFile = contents; }
+            });
+            mocker.registerMock("./NuGetToolRunner2", {
+                createNuGetToolRunner: () => {
+                    const args: string[] = [];
+                    return {
+                        arg: (value: string) => { args.push(value); },
+                        execSync: () => {
+                            const tempPassword = args[args.indexOf("-Password") + 1];
+                            const config = new ltx.Element(root);
+                            config.c("config").c("add", { key: "http_proxy", value: existingMarker });
+                            const sources = config.c("packageSources");
+                            sources.c("add", { key: "Other", value: `https://packages.example/${existingMarker}` });
+                            sources.c("add", { key: existingMarker, value: "https://packages.example/other" });
+                            sources.c("add", { key: sourceName, value: sourceUrl });
+                            config.c("packageSourceCredentials").c(encodedName)
+                                .c("add", { key: "ClearTextPassword", value: tempPassword });
+                            updateConfig?.(config, tempPassword);
+                            const markerComment = addMarkerComment ? `<!-- ${tempPassword} -->` : `<!-- ${existingMarker} -->`;
+                            configFile = cliConfig = `${markerComment}${config.toString()}`;
+                        }
+                    };
+                }
+            });
+
+            try {
+                const { NuGetExeXmlHelper } = require("../../nuget/NuGetExeXmlHelper");
+                const helper = new NuGetExeXmlHelper("nuget.exe", "nuget.config", null, null);
+                helper.AddSourceToNuGetConfig(sourceName, sourceUrl, "user", actualPassword);
+            } finally {
+                mocker.deregisterMock("./NuGetToolRunner2");
+                mocker.deregisterMock("fs");
+            }
+        }
+
+        for (const root of ["configuration", "Configuration"]) {
+            it(`updates only the intended credential under <${root}>`, () => {
+                addSource(root);
+
+                const xml = ltx.parse(configFile);
+                const cliXml = ltx.parse(cliConfig);
+                assert.strictEqual(xml.name, root);
+                assert.strictEqual(xml.getChild("packageSources").toString(), cliXml.getChild("packageSources").toString());
+                assert.strictEqual(xml.getChild("config").toString(), cliXml.getChild("config").toString());
+                assert.strictEqual(configFile.split("dummy").length - 1, 1);
+
+                const credentials = xml.getChild("packageSourceCredentials").getChild(encodedName).getChildren("add");
+                assert.strictEqual(credentials.length, 1);
+                assert.strictEqual(credentials[0].attrs.value, actualPassword);
+            });
+        }
+
+        const rejectedConfigs: Record<string, (config: ltx.Element) => void> = {
+            "duplicate sources": config => {
+                config.getChild("packageSources").c("add", { key: sourceName, value: sourceUrl });
+            },
+            "duplicate credential groups": config => {
+                config.getChild("packageSourceCredentials").c(encodedName);
+            },
+            "duplicate password fields": config => {
+                config.getChild("packageSourceCredentials").getChild(encodedName)
+                    .c("add", { key: "ClearTextPassword", value: "other-password" });
+            },
+            "a missing password marker": config => {
+                config.getChild("packageSourceCredentials").getChild(encodedName)
+                    .getChild("add").attrs.value = "other-password";
+            }
+        };
+
+        for (const [label, updateConfig] of Object.entries(rejectedConfigs)) {
+            it(`leaves the CLI output unchanged with ${label}`, () => {
+                addSource("configuration", updateConfig);
+                assert.strictEqual(configFile, cliConfig);
+            });
+        }
+
+        it("does not substitute when the random marker also appears in a source URL", () => {
+            addSource("configuration", (config, tempPassword) => {
+                config.getChild("packageSources").getChildren("add")[0].attrs.value += `/${tempPassword}`;
+            });
+            assert.strictEqual(configFile, cliConfig);
+        });
+
+        it("does not substitute when the random marker also appears in a comment", () => {
+            addSource("configuration", undefined, true);
+            assert.strictEqual(configFile, cliConfig);
+        });
     });
 
     it("getProxyBypassForUri doesn't match regex", () => {

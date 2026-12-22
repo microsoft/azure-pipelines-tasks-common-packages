@@ -1,9 +1,19 @@
 import * as tl from "azure-pipelines-task-lib/task";
 import * as fs from "fs";
+import * as crypto from "crypto";
+import * as ltx from "ltx";
 
 import * as auth from "./Authentication";
 import { INuGetXmlHelper } from "./INuGetXmlHelper";
 import * as ngToolRunner from './NuGetToolRunner2';
+
+function decodeSourceName(elementName: string): string {
+    // NuGet uses XmlConvert to escape source names. Decode once so escaped literal sequences remain literal.
+    return elementName.replace(/_[xX]([0-9a-f]{8}|[0-9a-f]{4})_/gi, (escape, hex: string) => {
+        const codePoint = parseInt(hex, 16);
+        return codePoint <= 0x10FFFF ? String.fromCodePoint(codePoint) : escape;
+    });
+}
 
 export class NuGetExeXmlHelper implements INuGetXmlHelper {
     constructor(
@@ -26,15 +36,14 @@ export class NuGetExeXmlHelper implements INuGetXmlHelper {
         nugetTool.arg("-ConfigFile");
         nugetTool.arg(this._nugetConfigPath);
 
-        let updatePassword = false;
-        // adding a random guid to the password to reduce the possibility of it appearing anywhere else in the nuget.config file.
-        const tempPassword = 'password-733b11bd-d341-40d8-afcf-b32d5ce6f23a';
+        let tempPassword: string | undefined;
         if (username || password) {
             if (!username || !password) {
                 tl.debug('Adding NuGet source with username and password, but one of them is missing.');
             }
 
             tl.debug('Adding NuGet source with username and temp password');
+            tempPassword = `password-${crypto.randomBytes(16).toString("hex")}`;
             nugetTool.arg("-Username");
             nugetTool.arg(username);
             nugetTool.arg("-Password");
@@ -42,13 +51,12 @@ export class NuGetExeXmlHelper implements INuGetXmlHelper {
             // temp password must be stored in clear text so that it can be found and replaced
             // temp password is needed because we don't want to call nuget with a real token
             nugetTool.arg("-StorePasswordInClearText");
-            updatePassword = true;
         }
 
         // short run, use execSync
         nugetTool.execSync();
 
-        if (updatePassword) {
+        if (tempPassword !== undefined) {
             tl.debug('Replacing the temp password with the actual password');
             let xmlString = fs.readFileSync(this._nugetConfigPath).toString();
 
@@ -57,9 +65,27 @@ export class NuGetExeXmlHelper implements INuGetXmlHelper {
                 xmlString = xmlString.substr(1);
             }
 
-            xmlString = xmlString.replace(tempPassword, password);
+            const xml = ltx.parse(xmlString);
+            const markerOccurrences = xmlString.split(tempPassword).length - 1;
+            const sourceName = name.toLowerCase();
+            const matchingSources = xml.getChildren("packageSources")
+                .flatMap(section => section.getChildren("add"))
+                .filter(entry => entry.attrs.key?.toLowerCase() === sourceName);
+            const matchingGroups = xml.getChildren("packageSourceCredentials")
+                .flatMap(section => section.getChildElements())
+                .filter(group => decodeSourceName(group.name).toLowerCase() === sourceName);
+            const passwords = matchingGroups.length === 1
+                ? matchingGroups[0].getChildren("add").filter(entry => entry.attrs.key === "ClearTextPassword")
+                : [];
 
-            fs.writeFileSync(this._nugetConfigPath, xmlString);
+            if (markerOccurrences !== 1 || xml.name.toLowerCase() !== "configuration" || matchingSources.length !== 1
+                || passwords.length !== 1 || passwords[0].attrs.value !== tempPassword) {
+                tl.debug('Unable to locate a unique NuGet source credential to update.');
+                return;
+            }
+
+            passwords[0].attrs.value = password;
+            fs.writeFileSync(this._nugetConfigPath, xml.toString());
             tl.debug('Successfully updated tempNuget.config');
         }
     }
