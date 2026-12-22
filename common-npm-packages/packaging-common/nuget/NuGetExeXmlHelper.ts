@@ -7,14 +7,6 @@ import * as auth from "./Authentication";
 import { INuGetXmlHelper } from "./INuGetXmlHelper";
 import * as ngToolRunner from './NuGetToolRunner2';
 
-function decodeSourceName(elementName: string): string {
-    // NuGet uses XmlConvert to escape source names. Decode once so escaped literal sequences remain literal.
-    return elementName.replace(/_[xX]([0-9a-f]{8}|[0-9a-f]{4})_/gi, (escape, hex: string) => {
-        const codePoint = parseInt(hex, 16);
-        return codePoint <= 0x10FFFF ? String.fromCodePoint(codePoint) : escape;
-    });
-}
-
 export class NuGetExeXmlHelper implements INuGetXmlHelper {
     constructor(
         private _nugetPath: string,
@@ -66,21 +58,13 @@ export class NuGetExeXmlHelper implements INuGetXmlHelper {
             }
 
             const xml = ltx.parse(xmlString);
-            const markerOccurrences = xmlString.split(tempPassword).length - 1;
-            const sourceName = name.toLowerCase();
-            const matchingSources = xml.getChildren("packageSources")
-                .flatMap(section => section.getChildren("add"))
-                .filter(entry => entry.attrs.key?.toLowerCase() === sourceName);
-            const matchingGroups = xml.getChildren("packageSourceCredentials")
+            const passwords = xml.getChildren("packageSourceCredentials")
                 .flatMap(section => section.getChildElements())
-                .filter(group => decodeSourceName(group.name).toLowerCase() === sourceName);
-            const passwords = matchingGroups.length === 1
-                ? matchingGroups[0].getChildren("add").filter(entry => entry.attrs.key === "ClearTextPassword")
-                : [];
+                .flatMap(group => group.getChildren("add"))
+                .filter(entry => entry.attrs.key === "ClearTextPassword" && entry.attrs.value === tempPassword);
 
-            if (markerOccurrences !== 1 || xml.name.toLowerCase() !== "configuration" || matchingSources.length !== 1
-                || passwords.length !== 1 || passwords[0].attrs.value !== tempPassword) {
-                tl.debug('Unable to locate a unique NuGet source credential to update.');
+            if (xmlString.split(tempPassword).length !== 2 || passwords.length !== 1) {
+                tl.debug('Unable to locate the temp password to update.');
                 return;
             }
 

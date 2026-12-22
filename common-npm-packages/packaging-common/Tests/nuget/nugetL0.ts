@@ -335,29 +335,40 @@ not xml
             });
         }
 
-        const rejectedConfigs: Record<string, (config: ltx.Element) => void> = {
+        const duplicateConfigs: Record<string, (config: ltx.Element) => void> = {
             "duplicate sources": config => {
                 config.getChild("packageSources").c("add", { key: sourceName, value: sourceUrl });
             },
             "duplicate credential groups": config => {
-                config.getChild("packageSourceCredentials").c(encodedName);
+                config.getChild("packageSourceCredentials").c(encodedName)
+                    .c("add", { key: "ClearTextPassword", value: "other-password" });
             },
             "duplicate password fields": config => {
                 config.getChild("packageSourceCredentials").getChild(encodedName)
                     .c("add", { key: "ClearTextPassword", value: "other-password" });
-            },
-            "a missing password marker": config => {
-                config.getChild("packageSourceCredentials").getChild(encodedName)
-                    .getChild("add").attrs.value = "other-password";
             }
         };
 
-        for (const [label, updateConfig] of Object.entries(rejectedConfigs)) {
-            it(`leaves the CLI output unchanged with ${label}`, () => {
+        for (const [label, updateConfig] of Object.entries(duplicateConfigs)) {
+            it(`updates only the temp password entry with ${label}`, () => {
                 addSource("configuration", updateConfig);
-                assert.strictEqual(configFile, cliConfig);
+
+                const passwords = ltx.parse(configFile).getChild("packageSourceCredentials").getChildElements()
+                    .flatMap(group => group.getChildren("add"))
+                    .map(entry => entry.attrs.value);
+                assert.deepStrictEqual(passwords.filter(value => value === actualPassword).length, 1);
+                assert.ok(!passwords.some(value => value.startsWith("password-")));
+                assert.strictEqual(configFile.split("dummy").length - 1, 1);
             });
         }
+
+        it("leaves the CLI output unchanged without the temp password", () => {
+            addSource("configuration", config => {
+                config.getChild("packageSourceCredentials").getChild(encodedName)
+                    .getChild("add").attrs.value = "other-password";
+            });
+            assert.strictEqual(configFile, cliConfig);
+        });
 
         it("does not substitute when the random marker also appears in a source URL", () => {
             addSource("configuration", (config, tempPassword) => {
