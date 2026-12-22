@@ -106,6 +106,8 @@ export function runRegistryAuthenticationTokenTests() {
             const connection = new ContainerConnection(false);
 
             const opened = captureStdout(() => connection.open(undefined, createToken('testregistry.example.io', 'fixture-user', 'fixture-password'), true));
+            assert.ok(process.env['DOCKER_CONFIG'].startsWith(path.join(tempRoot, 'DockerConfig_')),
+                'the Docker config should be written to the agent temp directory');
             assertMaskedWithoutVariable(opened.lines, encodedCredentials);
             assert.strictEqual(readAuths()['testregistry.example.io'].auth, encodedCredentials);
 
@@ -117,6 +119,8 @@ export function runRegistryAuthenticationTokenTests() {
         it('adds a second registry to an existing Docker config without setting a pipeline variable', () => {
             const firstConnection = new ContainerConnection(false);
             captureStdout(() => firstConnection.open(undefined, createToken('first.example.io', 'first-user', 'first-password'), true));
+            assert.ok(process.env['DOCKER_CONFIG'].startsWith(path.join(tempRoot, 'DockerConfig_')),
+                'the Docker config should be written to the agent temp directory');
 
             const encodedCredentials = encode('second-user', 'second-password');
             const secondConnection = new ContainerConnection(false);

@@ -52,8 +52,7 @@ export default class RegistryServerAuthenticationToken {
         return auth;
     }
 
-    // The encoded credentials are only registered for log masking. Publishing them as a
-    // pipeline variable would make them available to every later step in the job.
+    // Register the encoded credentials for log masking only.
     private getMaskedAuthenticationToken(): string {
         const authenticationToken = Buffer.from(this.username + ":" + this.password).toString('base64');
         tl.setSecret(authenticationToken);
