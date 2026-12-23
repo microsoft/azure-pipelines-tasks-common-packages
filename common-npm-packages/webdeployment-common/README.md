@@ -221,6 +221,16 @@ Logging-command markers (`##vso[`) in MSDeploy output are neutralized before the
 reach the task log or `error.txt`, so the agent does not process them as commands.
 Other output is unchanged.
 
+Because the filter rewrites the text, a deployment password that contains
+`##vso[` would no longer match the agent's secret masking once filtered. While the
+filter is on, the package registers the deployment password with `tl.setSecret`
+before MSDeploy runs, in its original form and, if it contains `##vso[`, also in its
+filtered form, so every spelling that can reach the log is masked. With the
+kill-switch on, no extra registration happens, matching the behavior before 4.285.0.
+The helper is exported as `registerExternalOutputSecret` for callers that build
+their own MSDeploy commands. Secrets embedded in additional arguments can't be
+identified by this package and aren't covered.
+
 The independent kill-switch
 `DistributedTask.Tasks.DisableWebDeploymentExternalOutputFilter` uses
 `tl.getPipelineFeature`:

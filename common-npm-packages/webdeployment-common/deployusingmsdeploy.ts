@@ -37,6 +37,7 @@ const DEFAULT_RETRY_COUNT = 3;
 export async function DeployUsingMSDeploy(webDeployPkg, webAppName, publishingProfile, removeAdditionalFilesFlag,
         excludeFilesFromAppDataFlag, takeAppOfflineFlag, virtualApplication, setParametersFile, additionalArguments, isFolderBasedDeployment, useWebDeploy, authType?: string) {
 
+    registerExternalOutputSecret(publishingProfile && publishingProfile.userPWD);
     var msDeployPath = await getMSDeployFullPath();
     var msDeployDirectory = msDeployPath.slice(0, msDeployPath.lastIndexOf('\\') + 1);
     var pathVar = process.env.PATH;
@@ -95,6 +96,7 @@ export async function DeployUsingMSDeploy(webDeployPkg, webAppName, publishingPr
 
 
 export async function executeWebDeploy(webDeployArguments: WebDeployArguments): Promise<WebDeployResult> {
+    registerExternalOutputSecret(webDeployArguments.password);
     const args = await getWebDeployArgumentsString(webDeployArguments);
     const originalPathVar = process.env.PATH;
     try {
@@ -118,6 +120,19 @@ export async function executeWebDeploy(webDeployArguments: WebDeployArguments): 
     }
     finally {
         process.env.PATH = originalPathVar;
+    }
+}
+
+// While the output filter is on, mask every spelling of the credential the log can show: the original
+// value and the filtered spelling ("##vso[" rewritten to "##_vso["). With the filter disabled this is
+// a no-op, so rollback restores the previous behavior exactly.
+export function registerExternalOutputSecret(secret: string): void {
+    if (!secret || tl.getPipelineFeature('DisableWebDeploymentExternalOutputFilter')) {
+        return;
+    }
+    tl.setSecret(secret);
+    if (secret.indexOf('##vso[') >= 0) {
+        tl.setSecret(secret.split('##vso[').join('##_vso['));
     }
 }
 

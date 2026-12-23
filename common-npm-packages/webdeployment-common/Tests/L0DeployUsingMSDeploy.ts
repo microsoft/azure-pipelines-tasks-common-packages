@@ -4,6 +4,7 @@ import os = require("os");
 import path = require("path");
 import sinon = require("sinon");
 import tl = require("azure-pipelines-task-lib/task");
+import { filterExternalOutput } from "azure-pipelines-task-lib/externaloutput";
 import { IExecOptions } from "azure-pipelines-task-lib/toolrunner";
 import childProcess = require("child_process");
 import { EventEmitter } from "events";
@@ -693,6 +694,48 @@ export function runDeployUsingMSDeployTests(): void {
 
         assert.deepStrictEqual(events, ["spawn", "kill", "close", "spawn", "kill", "close"]);
     });
+
+    for (const entryPoint of ["DeployUsingMSDeploy", "executeWebDeploy"]) {
+        for (const [password, disableOutputFilter, expected] of [
+            ["Pa##vso[ss##vso[1", false, "original and filtered"],
+            ["Pa#ss[word", false, "original"],
+            ["Pa##vso[ss##vso[1", true, "no"]
+        ] as [string, boolean, string][]) {
+            it(`should register ${expected} password forms through ${entryPoint} for ${JSON.stringify(password)} when filter disable=${disableOutputFilter}`, async () => {
+                stubSecureFlag(false, false, disableOutputFilter);
+                const setSecretStub = sandbox.stub(tl, "setSecret");
+                const debugSpy = sandbox.spy(tl, "debug");
+
+                if (entryPoint === "DeployUsingMSDeploy") {
+                    await DeployUsingMSDeploy("package.zip", "site", {
+                        publishUrl: "localhost", userName: "user", userPWD: password
+                    }, false, false, false, null, null, null, false, false);
+                } else {
+                    sandbox.stub(msDeployUtility, "getWebDeployArgumentsString").resolves(
+                        expectedArguments("package.zip").join(" ") + " -dest:auto,Password='" + password + "'");
+                    const result = await executeWebDeploy({ package: null, appName: "site", password: password });
+                    assert.strictEqual(result.isSuccess, true);
+                }
+
+                if (disableOutputFilter) {
+                    assert.strictEqual(setSecretStub.called, false, "rollback must not change secret registration");
+                    return;
+                }
+                if (expected === "original and filtered") {
+                    const filtered = filterExternalOutput(password, { source: "childProcess" }).toString();
+                    assert.notStrictEqual(filtered, password);
+                    assert.deepStrictEqual(setSecretStub.args, [[password], [filtered]]);
+                } else {
+                    assert.deepStrictEqual(setSecretStub.args, [[password]]);
+                }
+                assert.ok(setSecretStub.calledBefore(execStub), "secrets must be registered before the command is displayed");
+                const firstDebugWithPassword = debugSpy.getCalls().find(call => String(call.args[0]).includes(password));
+                assert.ok(firstDebugWithPassword, "the test must exercise a debug line that contains the password");
+                assert.ok(setSecretStub.lastCall.calledBefore(firstDebugWithPassword),
+                    "every secret form must be registered before the password is first written to debug output");
+            });
+        }
+    }
 
     for (const toolPath of ['C:\\Bad"Path\\msdeploy.exe', "C:\\Bad\rPath\\msdeploy.exe", "C:\\Bad\nPath\\msdeploy.exe"]) {
         it(`should reject an unsafe argv0 path ${JSON.stringify(toolPath)} before spawning`, async () => {
