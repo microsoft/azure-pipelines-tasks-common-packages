@@ -138,12 +138,20 @@ export function AzureAppServiceUtilityTests(defaultTimeout = 2000) {
         });
 
         it('does not patch unchanged configuration or emit an update status', async () => {
-            await utility.updateStartupCommandAndRuntimeStack('NODE|20-lts', 'node server.js');
+            const runtime = 'NODE|20-lts ##vso[synthetic.configuration]runtime-value';
+            const startup = 'node server.js --label="##vso[synthetic.configuration]startup-value"';
+            remoteProperties = { linuxFxVersion: runtime, appCommandLine: startup };
+
+            await utility.updateStartupCommandAndRuntimeStack(runtime, startup);
 
             assert.deepStrictEqual(patchPayloads, []);
             assert.deepStrictEqual(externalOutput, []);
             assert.deepStrictEqual(consoleOutput, []);
-            assert(taskOutput.some(line => line.includes('Skipped updating the values. linuxFxVersion: NODE|20-lts : appCommandLine: node server.js')));
+            const output = taskOutput.join('\n');
+            assert(output.includes('Skipped updating App Service configuration because it is unchanged.'));
+            for (const value of [runtime, startup, 'runtime-value', 'startup-value', '##vso[synthetic.configuration]']) {
+                assert.strictEqual(output.includes(value), false, 'Configuration values must not appear in task output');
+            }
         });
 
         it('does not patch when both inputs fall back to the remote configuration', async () => {

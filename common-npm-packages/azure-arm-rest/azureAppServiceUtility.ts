@@ -321,7 +321,7 @@ export class AzureAppServiceUtility {
             console.log(tl.loc('UpdatedAppServiceConfigurationSettings'));
         }
         else {
-            tl.debug(`Skipped updating the values. linuxFxVersion: ${linuxFxVersion} : appCommandLine: ${appCommandLine}`)
+            tl.debug('Skipped updating App Service configuration because it is unchanged.');
         }
     }
 
