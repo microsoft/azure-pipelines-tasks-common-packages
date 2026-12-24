@@ -37,7 +37,7 @@ const DEFAULT_RETRY_COUNT = 3;
 export async function DeployUsingMSDeploy(webDeployPkg, webAppName, publishingProfile, removeAdditionalFilesFlag,
         excludeFilesFromAppDataFlag, takeAppOfflineFlag, virtualApplication, setParametersFile, additionalArguments, isFolderBasedDeployment, useWebDeploy, authType?: string) {
 
-    registerExternalOutputSecret(publishingProfile && publishingProfile.userPWD);
+    registerExternalOutputSecrets(publishingProfile && publishingProfile.userPWD);
     var msDeployPath = await getMSDeployFullPath();
     var msDeployDirectory = msDeployPath.slice(0, msDeployPath.lastIndexOf('\\') + 1);
     var pathVar = process.env.PATH;
@@ -96,7 +96,7 @@ export async function DeployUsingMSDeploy(webDeployPkg, webAppName, publishingPr
 
 
 export async function executeWebDeploy(webDeployArguments: WebDeployArguments): Promise<WebDeployResult> {
-    registerExternalOutputSecret(webDeployArguments.password);
+    registerExternalOutputSecrets(webDeployArguments.password);
     const args = await getWebDeployArgumentsString(webDeployArguments);
     const originalPathVar = process.env.PATH;
     try {
@@ -123,16 +123,52 @@ export async function executeWebDeploy(webDeployArguments: WebDeployArguments): 
     }
 }
 
-// While the output filter is on, mask every spelling of the credential the log can show: the original
-// value and the filtered spelling ("##vso[" rewritten to "##_vso["). With the filter disabled this is
-// a no-op, so rollback restores the previous behavior exactly.
-export function registerExternalOutputSecret(secret: string): void {
-    if (!secret || tl.getPipelineFeature('DisableWebDeploymentExternalOutputFilter')) {
+export function getFilteredSecretAliases(secret: string): string[] {
+    const always: number[] = [];
+    const sometimes: number[] = [];
+    for (let p = 1; p < (secret || '').length; p++) {
+        const before = secret.substring(Math.max(0, p - 2), p);
+        const after = secret.substring(p, p + 4);
+        if (!'##'.endsWith(before) || !'vso['.startsWith(after)) {
+            continue;
+        }
+        (p >= 2 && after.length === 4 ? always : sometimes).push(p);
+    }
+    if (always.length === 0 && sometimes.length === 0) {
+        return [];
+    }
+    const aliases = new Set<string>();
+    for (let mask = 0; mask < (1 << sometimes.length); mask++) {
+        const positions = always.concat(sometimes.filter((_, i) => (mask & (1 << i)) !== 0)).sort((a, b) => b - a);
+        let alias = secret;
+        for (const p of positions) {
+            alias = alias.substring(0, p) + '_' + alias.substring(p);
+        }
+        if (alias !== secret) {
+            aliases.add(alias);
+        }
+    }
+    return [...aliases];
+}
+
+export function registerExternalOutputSecrets(...credentials: string[]): void {
+    if (tl.getPipelineFeature('DisableWebDeploymentExternalOutputFilter')) {
         return;
     }
-    tl.setSecret(secret);
-    if (secret.indexOf('##vso[') >= 0) {
-        tl.setSecret(secret.split('##vso[').join('##_vso['));
+    const registered = new Set<string>();
+    const register = (value: string) => {
+        if (value && !registered.has(value)) {
+            registered.add(value);
+            tl.setSecret(value);
+        }
+    };
+    const deploymentCredentials = credentials.filter(credential => !!credential);
+    deploymentCredentials.forEach(register);
+    const secretVariables = tl.getVariables()
+        .filter(variable => variable.secret && !!variable.value)
+        .map(variable => variable.value);
+    for (const secret of deploymentCredentials.concat(secretVariables)) {
+        getFilteredSecretAliases(secret).forEach(register);
     }
 }
 
@@ -190,7 +226,6 @@ async function executeMSDeploy(msDeployCmdArgs: string, msDeployFullPath: string
         const errorFile = path.join(tl.getVariable('System.DefaultWorkingDirectory'), ERROR_FILE_NAME);
         const fd = fs.openSync(errorFile, "w");
         const errorStream = fs.createWriteStream("", { fd: fd });
-        // Default false => MSDeploy output is filtered for ##vso[ markers. Set true only to roll back.
         const filterExternalOutput = !tl.getPipelineFeature('DisableWebDeploymentExternalOutputFilter');
 
         let msDeployError = null;
@@ -274,7 +309,6 @@ function executeSecureMSDeploy(toolPath: string, args: string[], errorStream: fs
         let streamError: Error = null;
         const filterStreams: stream.Readable[] = [];
         if (filterExternalOutput) {
-            // Fail closed, but only settle after the child exits so a retry cannot overlap a running MSDeploy.
             const failAfterExit = (error: Error) => {
                 if (!streamError) {
                     streamError = error;
@@ -320,7 +354,6 @@ function executeSecureMSDeploy(toolPath: string, args: string[], errorStream: fs
                 settle(code, signal);
                 return;
             }
-            // Ensure filtered bytes reach their destinations before the caller ends errorStream.
             Promise.all(filterStreams.map(s => s.readableEnded || s.destroyed ? null :
                 new Promise(r => { s.once('end', r); s.once('close', r); s.once('error', r); })))
                 .then(() => settle(code, signal));

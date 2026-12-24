@@ -12,7 +12,7 @@ import { PassThrough, Transform } from "stream";
 import utility = require("../utility");
 import msDeployUtility = require("../msdeployutility");
 
-import { DeployUsingMSDeploy, executeWebDeploy } from "../deployusingmsdeploy";
+import { DeployUsingMSDeploy, executeWebDeploy, getFilteredSecretAliases } from "../deployusingmsdeploy";
 import { Package } from "../packageUtility";
 
 const WebDeploymentCompatibilityFixEnabled = "WebDeploymentCompatibilityFixEnabled";
@@ -736,6 +736,91 @@ export function runDeployUsingMSDeployTests(): void {
             });
         }
     }
+
+    function mask(text: string, secrets: string[]): string {
+        return [...secrets].sort((a, b) => b.length - a.length).reduce((t, s) => t.split(s).join("***"), text);
+    }
+
+    for (const secret of ["N0nce##vso[x]1", "N0nce##v", "N0nce##vs", "N0nce##vso", "#vso[N0nce", "#vN0nce",
+        "N0nce##", "N0nce#", "N0nce##vso[a]##vso[b]", "#vso[N0nce##v", "N0nce"]) {
+        it(`should mask every filtered spelling of secret ${JSON.stringify(secret)} in any surrounding text`, () => {
+            const representations = [secret, ...getFilteredSecretAliases(secret)];
+            for (const before of ["", "x", "#", "##"]) {
+                for (const after of ["", "x", "[", "o[", "so[", "vso[", "vso[t]", "#vso[t]"]) {
+                    const displayed = filterExternalOutput(before + secret + after, { source: "childProcess" }).toString();
+                    assert.strictEqual(mask(displayed, representations).includes("N0nce"), false,
+                        `${JSON.stringify(before + secret + after)} was displayed as ${JSON.stringify(displayed)}`);
+                }
+            }
+        });
+    }
+
+    it("should register no aliases for a secret the filter can never change", () => {
+        for (const secret of ["N0nce", "p@ss#word", "a##b", "vso[x]", "N0nce##"]) {
+            assert.deepStrictEqual(getFilteredSecretAliases(secret), [], secret);
+        }
+    });
+
+    for (const disableOutputFilter of [false, true]) {
+        it(`should ${disableOutputFilter ? "not " : ""}register filtered spellings of secret variables when filter disable=${disableOutputFilter}`, async () => {
+            stubSecureFlag(false, false, disableOutputFilter);
+            sandbox.stub(tl, "getVariables").returns([
+                { name: "DbPwd", value: "p@ss##vso[x]1", secret: true },
+                { name: "Plain", value: "N0nce", secret: true },
+                { name: "Public", value: "pub##vso[x]", secret: false }
+            ]);
+            const setSecretStub = sandbox.stub(tl, "setSecret");
+            sandbox.stub(msDeployUtility, "getWebDeployArgumentsString").resolves(expectedArguments("package.zip").join(" ") +
+                " -setParam:name='Db',value='p@ss##vso[x]1'");
+
+            const result = await executeWebDeploy({ package: null, appName: "site", password: "token" });
+
+            assert.strictEqual(result.isSuccess, true);
+            if (disableOutputFilter) {
+                assert.strictEqual(setSecretStub.called, false);
+            } else {
+                assert.deepStrictEqual(setSecretStub.args, [["token"], ["p@ss##_vso[x]1"]]);
+                assert.ok(setSecretStub.calledBefore(execStub));
+            }
+        });
+    }
+
+    it("should keep a secret variable masked in the command, stdout, stderr and error.txt, including split markers", async () => {
+        const secret = "N0nce##v";
+        sandbox.stub(tl, "getVariables").returns([{ name: "DbPwd", value: secret, secret: true }]);
+        const registered: string[] = [secret];
+        sandbox.stub(tl, "setSecret").callsFake((value: string) => { registered.push(value); });
+        sandbox.stub(msDeployUtility, "getWebDeployArgumentsString").resolves(expectedArguments("package.zip").join(" ") +
+            " -setParam:name='Db',value='" + secret + "so[task.setvariable variable=X]1'");
+
+        stubSecureFlag(false, false);
+        assert.strictEqual((await executeWebDeploy({ package: null, appName: "site" })).isSuccess, true);
+        const command = "[command]msdeploy " + (legacyExecStub.firstCall.args[1] as string[]).join(" ");
+        const displayedCommand = filterExternalOutput(command, { source: "childProcess" }).toString();
+        assert.ok(displayedCommand.includes("##_vso["), displayedCommand);
+        assert.strictEqual(mask(displayedCommand, registered).includes("N0nce"), false, displayedCommand);
+
+        stubSecureFlag(true, true);
+        stdoutOutput = ["Adding file (" + secret.substring(0, 6), secret.substring(6) + "so[x]).\n"];
+        stderrOutput = ["Error: " + secret, "so[x]\n"];
+        stubErrorFileLookup();
+        const written: Buffer[] = [];
+        sandbox.stub(process.stdout, "write").callsFake((data: any) => {
+            if (Buffer.isBuffer(data)) {
+                written.push(data);
+            }
+            return true;
+        });
+
+        const result = await executeWebDeploy({ package: null, appName: "site" });
+
+        sandbox.restore();
+        const stdout = Buffer.concat(written).toString();
+        assert.strictEqual(stdout, "Adding file (N0nce##_vso[x]).\n");
+        assert.strictEqual(result.error, "Error: N0nce##_vso[x]\n");
+        assert.strictEqual(mask(stdout, registered).includes("N0nce"), false, stdout);
+        assert.strictEqual(mask(result.error, registered).includes("N0nce"), false, result.error);
+    });
 
     for (const toolPath of ['C:\\Bad"Path\\msdeploy.exe', "C:\\Bad\rPath\\msdeploy.exe", "C:\\Bad\nPath\\msdeploy.exe"]) {
         it(`should reject an unsafe argv0 path ${JSON.stringify(toolPath)} before spawning`, async () => {
