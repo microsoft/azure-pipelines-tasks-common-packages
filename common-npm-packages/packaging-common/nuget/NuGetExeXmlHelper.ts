@@ -1,5 +1,7 @@
 import * as tl from "azure-pipelines-task-lib/task";
 import * as fs from "fs";
+import * as crypto from "crypto";
+import * as ltx from "ltx";
 
 import * as auth from "./Authentication";
 import { INuGetXmlHelper } from "./INuGetXmlHelper";
@@ -26,15 +28,14 @@ export class NuGetExeXmlHelper implements INuGetXmlHelper {
         nugetTool.arg("-ConfigFile");
         nugetTool.arg(this._nugetConfigPath);
 
-        let updatePassword = false;
-        // adding a random guid to the password to reduce the possibility of it appearing anywhere else in the nuget.config file.
-        const tempPassword = 'password-733b11bd-d341-40d8-afcf-b32d5ce6f23a';
+        let tempPassword: string | undefined;
         if (username || password) {
             if (!username || !password) {
                 tl.debug('Adding NuGet source with username and password, but one of them is missing.');
             }
 
             tl.debug('Adding NuGet source with username and temp password');
+            tempPassword = `password-${crypto.randomBytes(16).toString("hex")}`;
             nugetTool.arg("-Username");
             nugetTool.arg(username);
             nugetTool.arg("-Password");
@@ -42,13 +43,12 @@ export class NuGetExeXmlHelper implements INuGetXmlHelper {
             // temp password must be stored in clear text so that it can be found and replaced
             // temp password is needed because we don't want to call nuget with a real token
             nugetTool.arg("-StorePasswordInClearText");
-            updatePassword = true;
         }
 
         // short run, use execSync
         nugetTool.execSync();
 
-        if (updatePassword) {
+        if (tempPassword !== undefined) {
             tl.debug('Replacing the temp password with the actual password');
             let xmlString = fs.readFileSync(this._nugetConfigPath).toString();
 
@@ -57,9 +57,19 @@ export class NuGetExeXmlHelper implements INuGetXmlHelper {
                 xmlString = xmlString.substr(1);
             }
 
-            xmlString = xmlString.replace(tempPassword, password);
+            const xml = ltx.parse(xmlString);
+            const passwords = xml.getChildren("packageSourceCredentials")
+                .flatMap(section => section.getChildElements())
+                .flatMap(group => group.getChildren("add"))
+                .filter(entry => entry.attrs.key === "ClearTextPassword" && entry.attrs.value === tempPassword);
 
-            fs.writeFileSync(this._nugetConfigPath, xmlString);
+            if (xmlString.split(tempPassword).length !== 2 || passwords.length !== 1) {
+                tl.debug('Unable to locate the temp password to update.');
+                return;
+            }
+
+            passwords[0].attrs.value = password;
+            fs.writeFileSync(this._nugetConfigPath, xml.toString());
             tl.debug('Successfully updated tempNuget.config');
         }
     }
