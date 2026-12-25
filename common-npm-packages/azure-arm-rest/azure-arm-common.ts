@@ -16,20 +16,12 @@ import AzureModels = require('./azureModels');
 import constants = require('./constants');
 import webClient = require('./webClient');
 
-// Important note! Since the msal v2.** and @azure/identity don't work with Node 10, and we still need to support Node 10 execution handler, a dynamic loading was implemented.
-// Dynamic loading imposes restrictions on type validation when compiling TypeScript and we can't use it in this case.
-// For this reason, all msal types and @azure/identity types were temporarily replaced with 'any' type.
-// When the support for Node 10 is dropped, the types should be restored and the dynamic loading should be removed.
-
-/// Dynamic msal loading based on the node version
 const nodeVersion = parseInt(process.version.split('.')[0].replace('v', ''));
-const msalVer = nodeVersion < 16 ? "msalv1" : "msalv3";
 
 // Maximum backoff timeout for creating AAD token in milliseconds
 const MAX_CREATE_AAD_TOKEN_BACKOFF_TIMEOUT = 15000;
 
-tl.debug('Using ' + msalVer);
-const msal = require(msalVer);
+const msal = require("@azure/msal-node");
 
 /// Dynamic @azure/identity loading based on the node version
 /// Tasks can bundle SDK dependencies requiring Node 22+. Keep loading aligned with scoped-client selection.
@@ -268,8 +260,8 @@ export class ApplicationTokenCredentials {
         }
     }
 
-    // Extracted as its own (overridable) method purely so tests can simulate the Node <16 branch
-    // of acquireTokenForScope without needing an actual Node 10 runtime.
+    // Extracted as its own (overridable) method purely so tests can simulate the Node <22 branch
+    // of acquireTokenForScope without needing an actual Node 16/20 runtime.
     private supportsModernIdentity(): boolean {
         return nodeVersion >= 22;
     }
@@ -588,8 +580,7 @@ export class ApplicationTokenCredentials {
             if (this.allowScopeLevelToken && this.scopes && this.scopes[scopeKind]) {
                 tl.debug(`allowScopeLevelToken is enabled, using scope: ${this.scopes[scopeKind]}`);
                 if (!this.supportsModernIdentity()) {
-                    // Keep the mapped audience with the compatible client: MSAL v1 on Node 10,
-                    // MSAL v3 on Node 16/20. Do not fall back to an ARM-audience token.
+                    // Keep the mapped audience with MSAL on Node 16/20. Do not fall back to an ARM-audience token.
                     tl.debug(`Node ${nodeVersion} detected; using MSAL to acquire scoped token instead of @azure/identity.`);
                     // A cached MSAL client may hold an expired WIF assertion. Fetch a fresh one once,
                     // outside MSAL's retry loop, so an OIDC failure keeps its original message.
