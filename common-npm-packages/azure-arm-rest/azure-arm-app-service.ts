@@ -1,6 +1,5 @@
 import tl = require('azure-pipelines-task-lib/task');
 import webClient = require('./webClient');
-import Q = require('q');
 import path = require('path');
 import { AzureEndpoint, AzureAppServiceConfigurationDetails } from './azureModels';
 import { ServiceClient } from './AzureServiceClient';

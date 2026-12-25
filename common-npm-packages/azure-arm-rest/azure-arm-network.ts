@@ -1,7 +1,6 @@
 import path = require('path');
 
 import tl = require('azure-pipelines-task-lib/task');
-import Q = require('q');
 
 import msRestAzure = require('./azure-arm-common');
 import azureServiceClient = require('./AzureServiceClient');
@@ -150,14 +149,10 @@ export class loadBalancers {
         httpRequest.body = null;
 
         this.client.beginRequest(httpRequest).then((response: webClient.WebResponse) => {
-            var deferred = Q.defer<azureServiceClientBase.ApiResult>();
             if (response.statusCode == 200) {
-                deferred.resolve(new azureServiceClientBase.ApiResult(null, response.body));
+                return new azureServiceClientBase.ApiResult(null, response.body);
             }
-            else {
-                deferred.resolve(new azureServiceClientBase.ApiResult(azureServiceClientBase.ToError(response)));
-            }
-            return deferred.promise;
+            return new azureServiceClientBase.ApiResult(azureServiceClientBase.ToError(response));
         }).then((apiResult: azureServiceClientBase.ApiResult) => callback(apiResult.error, apiResult.result),
             (error) => callback(error));
     }
@@ -201,25 +196,16 @@ export class loadBalancers {
             httpRequest.body = JSON.stringify(parameters);
         }
 
-        this.client.beginRequest(httpRequest).then((response) => {
-            var deferred = Q.defer<azureServiceClientBase.ApiResult>();
+        this.client.beginRequest(httpRequest).then(async (response) => {
             var statusCode = response.statusCode;
             if (statusCode != 200 && statusCode != 201) {
-                deferred.resolve(new azureServiceClientBase.ApiResult(azureServiceClientBase.ToError(response)));
+                return new azureServiceClientBase.ApiResult(azureServiceClientBase.ToError(response));
             }
-            else {
-                this.client.getLongRunningOperationResult(response).then((operationResponse: webClient.WebResponse) => {
-                    if (operationResponse.body.status === "Succeeded") {
-                        // Generate Response
-                        deferred.resolve(new azureServiceClientBase.ApiResult(null, response.body));
-                    }
-                    else {
-                        // Generate Error
-                        deferred.resolve(new azureServiceClientBase.ApiResult(azureServiceClientBase.ToError(response)));
-                    }
-                }, (error) => deferred.reject(error))
+            const operationResponse = await this.client.getLongRunningOperationResult(response);
+            if (operationResponse.body.status === "Succeeded") {
+                return new azureServiceClientBase.ApiResult(null, response.body);
             }
-            return deferred.promise;
+            return new azureServiceClientBase.ApiResult(azureServiceClientBase.ToError(response));
         }).then((apiResult: azureServiceClientBase.ApiResult) => callback(apiResult.error, apiResult.result),
             (error) => callback(error));
     }
@@ -430,22 +416,15 @@ export class NetworkInterfaces {
             httpRequest.body = JSON.stringify(parameters);
         }
 
-        this.client.beginRequest(httpRequest).then((response: webClient.WebResponse) => {
-            var deferred = Q.defer<azureServiceClientBase.ApiResult>();
+        this.client.beginRequest(httpRequest).then(async (response: webClient.WebResponse) => {
             if (response.statusCode != 200 && response.statusCode != 201) {
-                deferred.resolve(new azureServiceClientBase.ApiResult(azureServiceClientBase.ToError(response)));
+                return new azureServiceClientBase.ApiResult(azureServiceClientBase.ToError(response));
             }
-            else {
-                this.client.getLongRunningOperationResult(response).then((operationResponse) => {
-                    if (operationResponse.body.status === "Succeeded") {
-                        deferred.resolve(new azureServiceClientBase.ApiResult(null, operationResponse.body.value));
-                    }
-                    else {
-                        deferred.resolve(new azureServiceClientBase.ApiResult(azureServiceClientBase.ToError(operationResponse)));
-                    }
-                }, (error) => deferred.reject(error));
+            const operationResponse = await this.client.getLongRunningOperationResult(response);
+            if (operationResponse.body.status === "Succeeded") {
+                return new azureServiceClientBase.ApiResult(null, operationResponse.body.value);
             }
-            return deferred.promise;
+            return new azureServiceClientBase.ApiResult(azureServiceClientBase.ToError(operationResponse));
         }).then((apiResult: azureServiceClientBase.ApiResult) => callback(apiResult.error, apiResult.result),
             (error) => callback(error));
     }
@@ -493,14 +472,10 @@ export class securityRules {
         httpRequest.body = null;
         // Send Request
         this.client.beginRequest(httpRequest).then((response: webClient.WebResponse) => {
-            var deferred = Q.defer<azureServiceClientBase.ApiResult>();
             if (response.statusCode == 200) {
-                deferred.resolve(new azureServiceClientBase.ApiResult(null, response.body));
+                return new azureServiceClientBase.ApiResult(null, response.body);
             }
-            else {
-                deferred.resolve(new azureServiceClientBase.ApiResult(azureServiceClientBase.ToError(response)));
-            }
-            return deferred.promise;
+            return new azureServiceClientBase.ApiResult(azureServiceClientBase.ToError(response));
         }).then((apiResult: azureServiceClientBase.ApiResult) => callback(apiResult.error, apiResult.result),
             (error) => callback(error));
     }
@@ -542,23 +517,16 @@ export class securityRules {
             httpRequest.body = JSON.stringify(securityRuleParameters);
         }
 
-        this.client.beginRequest(httpRequest).then((response: webClient.WebResponse) => {
-            var deferred = Q.defer<azureServiceClientBase.ApiResult>();
+        this.client.beginRequest(httpRequest).then(async (response: webClient.WebResponse) => {
             var statusCode = response.statusCode;
             if (statusCode != 200 && statusCode != 201) {
-                deferred.resolve(new azureServiceClientBase.ApiResult(azureServiceClientBase.ToError(response)));
+                return new azureServiceClientBase.ApiResult(azureServiceClientBase.ToError(response));
             }
-            else {
-                this.client.getLongRunningOperationResult(response).then((operationResponse) => {
-                    if (operationResponse.body.status === "Succeeded") {
-                        deferred.resolve(new azureServiceClientBase.ApiResult(null, operationResponse.body));
-                    }
-                    else {
-                        deferred.resolve(new azureServiceClientBase.ApiResult(azureServiceClientBase.ToError(operationResponse)));
-                    }
-                }, (error) => deferred.reject(error));
+            const operationResponse = await this.client.getLongRunningOperationResult(response);
+            if (operationResponse.body.status === "Succeeded") {
+                return new azureServiceClientBase.ApiResult(null, operationResponse.body);
             }
-            return deferred.promise;
+            return new azureServiceClientBase.ApiResult(azureServiceClientBase.ToError(operationResponse));
         }).then((apiResult: azureServiceClientBase.ApiResult) => callback(apiResult.error, apiResult.result),
             (error) => callback(error));
     }

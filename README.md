@@ -4,6 +4,13 @@ These packages are only meant for use by [in the box tasks](https://github.com/m
 
 Publishing should happen automatically on CI builds, for any issues with this process please reach out to @tkasparek/@martinmrazik and/or the Azure Pipelines Platform team.
 
+## Azure ARM REST 4.285.0
+
+[`ApplicationTokenCredentials.getMSIAuthorizationToken`](common-npm-packages/azure-arm-rest/azure-arm-common.ts)
+now returns a native `Promise<string>`. Callers using `await`, `.then()`, or
+`.catch()` need no changes. Replace Q-specific methods such as `.fail()` and
+`.done()` before upgrading.
+
 ## Utility-common bundled 7-Zip
 
 [utility-common](common-npm-packages/utility-common) tries 7-Zip 26.04 first for

@@ -1,7 +1,6 @@
 import azureServiceClientBase = require('./AzureServiceClientBase');
 import webClient = require('./webClient');
 import tl = require('azure-pipelines-task-lib/task');
-import Q = require('q');
 import path = require('path');
 
 tl.setResourcePath(path.join(__dirname, 'module.json'), true);
@@ -25,14 +24,10 @@ export abstract class DeploymentsBase {
 
         // Send Request and process response.
         this.client.beginRequest(httpRequest).then((response: webClient.WebResponse) => {
-            var deferred = Q.defer<azureServiceClientBase.ApiResult>();
             if (response.statusCode != 200) {
-                deferred.resolve(new azureServiceClientBase.ApiResult(azureServiceClientBase.ToError(response)));
+                return new azureServiceClientBase.ApiResult(azureServiceClientBase.ToError(response));
             }
-            else {
-                deferred.resolve(new azureServiceClientBase.ApiResult(null, response.body));
-            }
-            return deferred.promise;
+            return new azureServiceClientBase.ApiResult(null, response.body);
         }).then((apiResult: azureServiceClientBase.ApiResult) =>
             callback(apiResult.error, apiResult.result),
             (error) => callback(error));

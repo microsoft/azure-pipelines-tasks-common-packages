@@ -9,7 +9,6 @@ import tl = require('azure-pipelines-task-lib/task');
 import { HttpsProxyAgent } from 'https-proxy-agent';
 import fetch = require('node-fetch');
 import jwt = require('jsonwebtoken');
-import Q = require('q');
 
 import azCliUtility = require('./azCliUtility');
 import AzureModels = require('./azureModels');
@@ -50,7 +49,7 @@ export class ApplicationTokenCredentials {
     private accessToken?: string;
     private certFilePath?: string;
     private isADFSEnabled?: boolean;
-    private token_deferred: Q.Promise<string>;
+    private token_deferred: Promise<string>;
     private useMSAL: boolean;
     private msalInstance: any; //msal.ConfidentialClientApplication
     private scopes: any;
@@ -155,10 +154,10 @@ export class ApplicationTokenCredentials {
 
     /**
      * @deprecated ADAL related methods are deprecated and will be removed.
-     * Use Use `getMSALToken(force?: boolean)` instead.
+     * Use `getMSALToken(force?: boolean)` instead.
+     * Returns a native Promise starting in version 4.285.0; use `await` or standard Promise methods.
      */
-    public static getMSIAuthorizationToken(retyCount: number, timeToWait: number, baseUrl: string, msiClientId?: string): Q.Promise<string> {
-        var deferred = Q.defer<string>();
+    public static async getMSIAuthorizationToken(retyCount: number, timeToWait: number, baseUrl: string, msiClientId?: string): Promise<string> {
         let webRequest = new webClient.WebRequest();
         webRequest.method = "GET";
         let apiVersion = "2018-02-01";
@@ -169,33 +168,19 @@ export class ApplicationTokenCredentials {
             "Metadata": true
         };
 
-        webClient.sendRequest(webRequest).then(
-            (response: webClient.WebResponse) => {
-                if (response.statusCode == 200) {
-                    deferred.resolve(response.body.access_token);
-                }
-                else if (response.statusCode == 429 || response.statusCode == 500) {
-                    if (retyCount < retryLimit) {
-                        let waitedTime = 2000 + timeToWait * 2;
-                        retyCount += 1;
-                        setTimeout(() => {
-                            deferred.resolve(this.getMSIAuthorizationToken(retyCount, waitedTime, baseUrl, msiClientId));
-                        }, waitedTime);
-                    }
-                    else {
-                        deferred.reject(tl.loc('CouldNotFetchAccessTokenforMSIStatusCode', response.statusCode, response.statusMessage));
-                    }
-                }
-                else {
-                    deferred.reject(tl.loc('CouldNotFetchAccessTokenforMSIDueToMSINotConfiguredProperlyStatusCode', response.statusCode, response.statusMessage));
-                }
-            },
-            (error) => {
-                deferred.reject(error);
+        const response = await webClient.sendRequest(webRequest);
+        if (response.statusCode == 200) {
+            return response.body.access_token;
+        }
+        if (response.statusCode == 429 || response.statusCode == 500) {
+            if (retyCount < retryLimit) {
+                const waitedTime = 2000 + timeToWait * 2;
+                await new Promise(resolve => setTimeout(resolve, waitedTime));
+                return this.getMSIAuthorizationToken(retyCount + 1, waitedTime, baseUrl, msiClientId);
             }
-        );
-
-        return deferred.promise;
+            throw tl.loc('CouldNotFetchAccessTokenforMSIStatusCode', response.statusCode, response.statusMessage);
+        }
+        throw tl.loc('CouldNotFetchAccessTokenforMSIDueToMSINotConfiguredProperlyStatusCode', response.statusCode, response.statusMessage);
     }
 
     public getTenantId(): string {
@@ -819,12 +804,10 @@ export class ApplicationTokenCredentials {
      * @deprecated ADAL related methods are deprecated and will be removed.
      * Use Use `getMSALToken(force?: boolean)` instead.
      */
-    private getADALToken(force?: boolean): Q.Promise<string> {
+    private getADALToken(force?: boolean): Promise<string> {
         if (!!this.accessToken && !force) {
             tl.debug("==================== USING ENDPOINT PROVIDED ACCESS TOKEN ====================");
-            let deferred = Q.defer<string>();
-            deferred.resolve(this.accessToken);
-            return deferred.promise;
+            return Promise.resolve(this.accessToken);
         }
 
         if (!this.token_deferred || force) {
@@ -843,7 +826,7 @@ export class ApplicationTokenCredentials {
      * @deprecated ADAL related methods are deprecated and will be removed.
      * Use Use `getMSALToken(force?: boolean)` instead.
      */
-    private _getSPNAuthorizationToken(): Q.Promise<string> {
+    private _getSPNAuthorizationToken(): Promise<string> {
         if (this.authType == constants.AzureServicePrinicipalAuthentications.servicePrincipalKey) {
             return this._getSPNAuthorizationTokenFromKey();
         }
@@ -855,8 +838,7 @@ export class ApplicationTokenCredentials {
      * @deprecated ADAL related methods are deprecated and will be removed.
      * Use Use `getMSALToken(force?: boolean)` instead.
      */
-    private _getSPNAuthorizationTokenFromCertificate(): Q.Promise<string> {
-        var deferred = Q.defer<string>();
+    private _getSPNAuthorizationTokenFromCertificate(): Promise<string> {
         let webRequest = new webClient.WebRequest();
         webRequest.method = "POST";
         webRequest.uri = this.authorityUrl + (this.isADFSEnabled ? "" : this.tenantId) + "/oauth2/token/";
@@ -876,31 +858,22 @@ export class ApplicationTokenCredentials {
             retryRequestTimedout: null
         };
 
-        webClient.sendRequest(webRequest, webRequestOptions).then(
-            (response: webClient.WebResponse) => {
-                if (response.statusCode == 200) {
-                    deferred.resolve(response.body.access_token);
-                }
-                else if ([400, 401, 403].indexOf(response.statusCode) != -1) {
-                    deferred.reject(tl.loc('ExpiredServicePrincipal'));
-                }
-                else {
-                    deferred.reject(tl.loc('CouldNotFetchAccessTokenforAzureStatusCode', response.statusCode, response.statusMessage));
-                }
-            },
-            (error) => {
-                deferred.reject(error)
+        return webClient.sendRequest(webRequest, webRequestOptions).then(response => {
+            if (response.statusCode == 200) {
+                return response.body.access_token;
             }
-        );
-        return deferred.promise;
+            if ([400, 401, 403].indexOf(response.statusCode) != -1) {
+                throw tl.loc('ExpiredServicePrincipal');
+            }
+            throw tl.loc('CouldNotFetchAccessTokenforAzureStatusCode', response.statusCode, response.statusMessage);
+        });
     }
 
     /**
      * @deprecated ADAL related methods are deprecated and will be removed.
      * Use Use `getMSALToken(force?: boolean)` instead.
      */
-    private _getSPNAuthorizationTokenFromKey(): Q.Promise<string> {
-        var deferred = Q.defer<string>();
+    private _getSPNAuthorizationTokenFromKey(): Promise<string> {
         let webRequest = new webClient.WebRequest();
         webRequest.method = "POST";
         webRequest.uri = this.authorityUrl + (this.isADFSEnabled ? "" : this.tenantId) + "/oauth2/token/";
@@ -922,24 +895,15 @@ export class ApplicationTokenCredentials {
             retryRequestTimedout: null
         };
 
-        webClient.sendRequest(webRequest, webRequestOptions).then(
-            (response: webClient.WebResponse) => {
-                if (response.statusCode == 200) {
-                    deferred.resolve(response.body.access_token);
-                }
-                else if ([400, 401, 403].indexOf(response.statusCode) != -1) {
-                    deferred.reject(tl.loc('ExpiredServicePrincipal'));
-                }
-                else {
-                    deferred.reject(tl.loc('CouldNotFetchAccessTokenforAzureStatusCode', response.statusCode, response.statusMessage));
-                }
-            },
-            (error) => {
-                deferred.reject(error)
+        return webClient.sendRequest(webRequest, webRequestOptions).then(response => {
+            if (response.statusCode == 200) {
+                return response.body.access_token;
             }
-        );
-
-        return deferred.promise;
+            if ([400, 401, 403].indexOf(response.statusCode) != -1) {
+                throw tl.loc('ExpiredServicePrincipal');
+            }
+            throw tl.loc('CouldNotFetchAccessTokenforAzureStatusCode', response.statusCode, response.statusMessage);
+        });
     }
 
     public getOpenSSLPath() {

@@ -1,7 +1,6 @@
 import util = require('util');
 
 import tl = require('azure-pipelines-task-lib/task');
-import Q = require('q');
 
 import msRestAzure = require('./azure-arm-common');
 import azureServiceClient = require('./AzureServiceClient');
@@ -75,22 +74,10 @@ export class ServicePrincipals {
 
         tl.debug(`MSAL - Graph - GetServicePrincipal - requestURL = ${httpRequest.uri}`);
 
-        var deferred = Q.defer<any>();
-        this.client.beginRequest(httpRequest).then(async function (response) {
-            if (response.statusCode == 200) {
-                var result = null;
-                if (response.body.value) {
-                    result = response.body.value[0];
-                }
-
-                deferred.resolve(result);
-            } else {
-                deferred.reject(azureServiceClientBase.ToError(response));
-            }
-        }).catch(function (error) {
-            deferred.reject(error);
-        });
-
-        return deferred.promise;
+        const response = await this.client.beginRequest(httpRequest);
+        if (response.statusCode != 200) {
+            throw azureServiceClientBase.ToError(response);
+        }
+        return response.body.value ? response.body.value[0] : null;
     }
 }
