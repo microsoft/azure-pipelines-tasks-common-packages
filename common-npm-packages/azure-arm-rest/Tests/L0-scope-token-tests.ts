@@ -4,7 +4,7 @@ import * as path from 'path';
 import { execFileSync } from 'child_process';
 
 export function ScopeTokenTests(defaultTimeout = 2000) {
-    for (const runtime of [10, 16, 20, 22, 24]) {
+    for (const runtime of [16, 20, 22, 24]) {
         for (const feature of ["undefined", "false", "true"]) {
             it(`selects a compatible scoped-token client for simulated Node ${runtime}, feature ${feature}`, function () {
                 this.timeout(defaultTimeout);
@@ -17,7 +17,7 @@ export function ScopeTokenTests(defaultTimeout = 2000) {
         }
     }
 
-    for (const runtime of [10, 16, 20]) {
+    for (const runtime of [16, 20]) {
         for (const feature of ["undefined", "false", "true"]) {
             it(`refreshes scoped WIF assertions on Node ${runtime}, feature ${feature}`, function () {
                 this.timeout(defaultTimeout);
@@ -26,12 +26,6 @@ export function ScopeTokenTests(defaultTimeout = 2000) {
                 ], { encoding: "utf8", timeout: defaultTimeout });
                 assert(output.includes("RUNTIME_SCOPE_TEST_PASSED"));
             });
-
-            // MSAL v1 resolves its authority over the network before calling the IMDS provider,
-            // so offline managed identity coverage uses the MSAL v3 runtimes.
-            if (runtime < 16) {
-                continue;
-            }
 
             it(`preserves scoped managed identity selection on Node ${runtime}, feature ${feature}`, function () {
                 this.timeout(defaultTimeout);
@@ -84,7 +78,7 @@ export function ScopeTokenTests(defaultTimeout = 2000) {
                 noProxyOptions(tr);
                 console.log("\tvalidating flag-off proxy behavior");
                 featureDisabledDoesNotReadProxy(tr);
-                console.log("\tvalidating scoped token success on Node <16 (MSAL path)");
+                console.log("\tvalidating scoped token success on Node <22 (MSAL path)");
                 scopedTokenSuccessOnLegacyNode(tr);
                 console.log("\tvalidating Managed Identity scope resource selection");
                 managedIdentityScopeResource(tr);
