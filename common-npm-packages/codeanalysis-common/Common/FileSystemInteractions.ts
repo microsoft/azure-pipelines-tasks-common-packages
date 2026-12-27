@@ -1,3 +1,4 @@
+import shell = require('shelljs');
 import path = require('path');
 import fs = require('fs');
 
@@ -9,11 +10,13 @@ export class FileSystemInteractions {
      * Copies a file from the source path to the destination path.
      * If the destination path already exists, it is replaced. Otherwise a new file is created.
      *
+     * Adapted from: https://github.com/Microsoft/vsts-task-lib/blob/master/node/task.ts
      * @param sourcePath      Path to copy from
      * @param destinationPath Path to copy to
      */
     public static copyFile(sourcePath: string, destinationPath: string): void {
-        fs.copyFileSync(sourcePath, destinationPath);
+        shell.cp('-f', sourcePath, destinationPath);
+        this.checkShell('cp', false);
     }
 
     /**
@@ -73,6 +76,25 @@ export class FileSystemInteractions {
                 fs.mkdirSync(dir);
             } catch (err) {
                 throw new Error(tl.loc('LIB_MkdirFailed', directoryPath, err.message)); // Unable to create directory '{p}'. {err.message}
+            }
+        }
+    }
+
+    /**
+     * Checks that no errors were produced by the previous command.
+     *
+     * Copied from: https://github.com/Microsoft/vsts-task-lib/blob/master/node/task.ts
+     * @param cmd             Command issued
+     * @param continueOnError Do not throw an exception if an error was produced
+     */
+    private static checkShell(cmd: string, continueOnError?: boolean): void {
+        let se: string = shell.error();
+
+        if (se) {
+            tl.debug(cmd + ' failed');
+
+            if (!continueOnError) {
+                throw new Error(se);
             }
         }
     }
