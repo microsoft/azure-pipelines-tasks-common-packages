@@ -1,4 +1,5 @@
 import assert = require("assert");
+import http = require("http");
 import * as ttm from 'azure-pipelines-task-lib/mock-test';
 import * as path from 'path';
 import { execFileSync } from 'child_process';
@@ -7,6 +8,168 @@ import { ApplicationTokenCredentials } from '../azure-arm-common';
 import webClient = require('../webClient');
 
 export function ScopeTokenTests(defaultTimeout = 2000) {
+    describe('token acquisition serialization', () => {
+        function createCredentials(): any {
+            return new ApplicationTokenCredentials(
+                'service-connection',
+                'client-id',
+                'tenant-id',
+                'client-secret',
+                'https://management.azure.com/',
+                'https://login.microsoftonline.com/',
+                'https://management.azure.com/',
+                false,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                true
+            );
+        }
+
+        it('serializes token requests, including forced refreshes', async () => {
+            const credentials = createCredentials();
+            let activeRequests = 0;
+            let maxActiveRequests = 0;
+            const forces: (boolean | undefined)[] = [];
+            let requestCount = 0;
+            credentials.getMSALToken = async (force?: boolean) => {
+                forces.push(force);
+                activeRequests++;
+                maxActiveRequests = Math.max(maxActiveRequests, activeRequests);
+                await new Promise(resolve => setTimeout(resolve, 10));
+                activeRequests--;
+                return `token-${++requestCount}`;
+            };
+
+            const tokens = await Promise.all([
+                credentials.getToken(),
+                credentials.getToken(),
+                credentials.getToken(true)
+            ]);
+
+            assert.deepStrictEqual(tokens, ['token-1', 'token-2', 'token-3']);
+            assert.deepStrictEqual(forces, [undefined, undefined, true]);
+            assert.strictEqual(maxActiveRequests, 1);
+        });
+
+        it('continues processing queued requests after a token request fails', async () => {
+            const credentials = createCredentials();
+            let requestCount = 0;
+            credentials.getMSALToken = async () => {
+                if (++requestCount === 1) {
+                    throw new Error('token request failed');
+                }
+                return 'next-token';
+            };
+
+            await assert.rejects(credentials.getToken(), /token request failed/);
+            assert.strictEqual(await credentials.getToken(), 'next-token');
+        });
+    });
+
+    describe('MSAL proxy network client', () => {
+        it('sends authenticated GET and POST requests and parses the response', async function () {
+            this.timeout(defaultTimeout);
+
+            const previousUsername = process.env["AGENT_PROXYUSERNAME"];
+            const previousPassword = process.env["AGENT_PROXYPASSWORD"];
+            const requests: { method: string; path: string; authorization: string; body: string }[] = [];
+            const proxyServer = http.createServer();
+            proxyServer.on('connect', (request, socket) => {
+                let requestBuffer = Buffer.alloc(0);
+                socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+                socket.on('data', chunk => {
+                    requestBuffer = Buffer.concat([requestBuffer, chunk]);
+                    const headersEnd = requestBuffer.indexOf('\r\n\r\n');
+                    if (headersEnd < 0) {
+                        return;
+                    }
+
+                    const requestHeaders = requestBuffer.subarray(0, headersEnd).toString();
+                    const bodyStart = headersEnd + 4;
+                    const contentLength = Number(/content-length:\s*(\d+)/i.exec(requestHeaders)?.[1] || 0);
+                    if (requestBuffer.length < bodyStart + contentLength) {
+                        return;
+                    }
+
+                    const [requestLine] = requestHeaders.split('\r\n');
+                    requests.push({
+                        method: requestLine.split(' ')[0],
+                        path: requestLine.split(' ')[1],
+                        authorization: request.headers['proxy-authorization'],
+                        body: requestBuffer.subarray(bodyStart, bodyStart + contentLength).toString()
+                    });
+
+                    const responseBody = JSON.stringify({ access_token: 'proxy-token' });
+                    socket.end(
+                        'HTTP/1.1 200 OK\r\n' +
+                        'Content-Type: application/json\r\n' +
+                        'X-Proxy-Response: verified\r\n' +
+                        `Content-Length: ${Buffer.byteLength(responseBody)}\r\n` +
+                        'Connection: close\r\n\r\n' +
+                        responseBody
+                    );
+                });
+            });
+
+            try {
+                process.env["AGENT_PROXYUSERNAME"] = "proxy-user";
+                process.env["AGENT_PROXYPASSWORD"] = "proxy-password";
+                await new Promise<void>(resolve => proxyServer.listen(0, '127.0.0.1', resolve));
+                const address = proxyServer.address() as import('net').AddressInfo;
+                const credentials: any = new ApplicationTokenCredentials(
+                    'service-connection',
+                    'client-id',
+                    'tenant-id',
+                    'client-secret',
+                    'https://management.azure.com/',
+                    'https://login.microsoftonline.com/',
+                    'https://management.azure.com/',
+                    false,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    true
+                );
+                const networkClient = credentials.getProxyClient(new URL(`http://127.0.0.1:${address.port}`));
+                const getResponse = await networkClient.sendGetRequestAsync('http://resource.example/get', {
+                    headers: { 'x-request': 'get' }
+                });
+                const postResponse = await networkClient.sendPostRequestAsync('http://resource.example/post', {
+                    headers: { 'x-request': 'post' },
+                    body: 'request-body'
+                });
+
+                assert.strictEqual(getResponse.status, 200);
+                assert.deepStrictEqual(getResponse.body, { access_token: 'proxy-token' });
+                assert.strictEqual(getResponse.headers['x-proxy-response'], 'verified');
+                assert.strictEqual(postResponse.status, 200);
+                assert.deepStrictEqual(postResponse.body, { access_token: 'proxy-token' });
+                assert.deepStrictEqual(requests.map(request => request.method), ['GET', 'POST']);
+                assert(requests.every(request => request.authorization === 'Basic cHJveHktdXNlcjpwcm94eS1wYXNzd29yZA=='));
+                assert.strictEqual(requests[1].body, 'request-body');
+            } finally {
+                await new Promise<void>(resolve => proxyServer.close(() => resolve()));
+                if (previousUsername === undefined) {
+                    delete process.env["AGENT_PROXYUSERNAME"];
+                } else {
+                    process.env["AGENT_PROXYUSERNAME"] = previousUsername;
+                }
+                if (previousPassword === undefined) {
+                    delete process.env["AGENT_PROXYPASSWORD"];
+                } else {
+                    process.env["AGENT_PROXYPASSWORD"] = previousPassword;
+                }
+            }
+        });
+    });
+
     describe('legacy managed identity authorization', () => {
         const originalSendRequest = webClient.sendRequest;
         const resource = 'https://management.azure.com/';
