@@ -4,7 +4,6 @@ import path = require('path');
 import { getHandlerFromToken, WebApi } from 'azure-devops-node-api';
 import * as tl from 'azure-pipelines-task-lib/task';
 import { IExecSyncResult } from 'azure-pipelines-task-lib/toolrunner';
-import Q = require('q');
 
 import * as webClient from './webClient';
 import { ITaskApi } from 'azure-devops-node-api/TaskApi';

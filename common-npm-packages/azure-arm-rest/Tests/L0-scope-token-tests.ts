@@ -2,8 +2,48 @@ import assert = require("assert");
 import * as ttm from 'azure-pipelines-task-lib/mock-test';
 import * as path from 'path';
 import { execFileSync } from 'child_process';
+import tl = require('azure-pipelines-task-lib/task');
+import { ApplicationTokenCredentials } from '../azure-arm-common';
+import webClient = require('../webClient');
 
 export function ScopeTokenTests(defaultTimeout = 2000) {
+    describe('legacy managed identity authorization', () => {
+        const originalSendRequest = webClient.sendRequest;
+        const resource = 'https://management.azure.com/';
+
+        afterEach(() => Object.assign(webClient, { sendRequest: originalSendRequest }));
+
+        it('retries a throttled request and resolves the native promise with the token', async function () {
+            this.timeout(defaultTimeout);
+            let requestCount = 0;
+            const sendRequest: typeof webClient.sendRequest = async () => {
+                if (++requestCount === 1) {
+                    return { statusCode: 429, statusMessage: 'Too Many Requests', headers: {}, body: {} };
+                }
+                return { statusCode: 200, statusMessage: 'OK', headers: {}, body: { access_token: 'fixture-token' } };
+            };
+            Object.assign(webClient, { sendRequest });
+
+            const token = ApplicationTokenCredentials.getMSIAuthorizationToken(4, 0, resource);
+
+            assert(token instanceof Promise);
+            assert.strictEqual(await token, 'fixture-token');
+            assert.strictEqual(requestCount, 2);
+        });
+
+        it('rejects with the MSI status error once retries are exhausted', async () => {
+            const sendRequest: typeof webClient.sendRequest = async () => ({
+                statusCode: 500, statusMessage: 'Internal Server Error', headers: {}, body: {}
+            });
+            Object.assign(webClient, { sendRequest });
+
+            await assert.rejects(
+                ApplicationTokenCredentials.getMSIAuthorizationToken(5, 0, resource),
+                error => error === tl.loc('CouldNotFetchAccessTokenforMSIStatusCode', 500, 'Internal Server Error')
+            );
+        });
+    });
+
     for (const runtime of [16, 20, 22, 24]) {
         for (const feature of ["undefined", "false", "true"]) {
             it(`selects a compatible scoped-token client for simulated Node ${runtime}, feature ${feature}`, function () {

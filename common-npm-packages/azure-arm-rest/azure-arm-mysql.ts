@@ -1,7 +1,6 @@
 import path = require('path');
 
 import tl = require('azure-pipelines-task-lib/task');
-import Q = require('q');
 
 import msRestAzure = require('./azure-arm-common');
 import azureServiceClient = require('./AzureServiceClient');
@@ -97,25 +96,16 @@ export class FirewallRules {
         }
 
         this.client.beginRequest(httpRequest).then(async (response) => {
-            var deferred = Q.defer<azureServiceClientBase.ApiResult>();
             var statusCode = response.statusCode;
             tl.debug("Response for add firewall rule " +statusCode);
             if (statusCode != 200 && statusCode != 201 && statusCode != 202) {
-                // Generate Error
-                deferred.reject(new azureServiceClientBase.ApiResult(azureServiceClientBase.ToError(response)));
+                throw new azureServiceClientBase.ApiResult(azureServiceClientBase.ToError(response));
             }
-            else if(statusCode === 202){
-                this._recursiveGetCall(resourceGroupName, serverName, firewallRuleName, 5, 0).then((response) => {
-                    deferred.resolve(new azureServiceClientBase.ApiResult(null, response));
-                },(error) => {
-                    deferred.reject(error);
-                });
+            if (statusCode === 202) {
+                const result = await this._recursiveGetCall(resourceGroupName, serverName, firewallRuleName, 5, 0);
+                return new azureServiceClientBase.ApiResult(null, result);
             }
-            else {
-                // Generate Response
-                deferred.resolve(new azureServiceClientBase.ApiResult(null, response.body));
-            }
-            return deferred.promise;
+            return new azureServiceClientBase.ApiResult(null, response.body);
         }).then((apiResult: azureServiceClientBase.ApiResult) => callback(apiResult.error, apiResult.result),
             (error) => callback(error));
     }
@@ -158,19 +148,13 @@ export class FirewallRules {
                 '{firewallRuleName}': firewallRuleName
             });
 
-        this.client.beginRequest(httpRequest).then(async (response) => {
-            var deferred = Q.defer<azureServiceClientBase.ApiResult>();
+        this.client.beginRequest(httpRequest).then((response) => {
             var statusCode = response.statusCode;
             tl.debug("Response for delete firewall rule " +statusCode);
             if (statusCode != 200 && statusCode != 202 && statusCode !=204) {
-                // Generate Error
-                deferred.reject(new azureServiceClientBase.ApiResult(azureServiceClientBase.ToError(response)));
+                throw new azureServiceClientBase.ApiResult(azureServiceClientBase.ToError(response));
             }
-            else {
-                // Generate Response
-                deferred.resolve(new azureServiceClientBase.ApiResult(null, response.body));
-            }
-            return deferred.promise;
+            return new azureServiceClientBase.ApiResult(null, response.body);
         }).then((apiResult: azureServiceClientBase.ApiResult) => callback(apiResult.error, apiResult.result),
             (error) => callback(error));
     }
@@ -213,19 +197,12 @@ export class FirewallRules {
                 '{firewallRuleName}': firewallRuleName
             });
         tl.debug("Calling get firewall ");
-        this.client.beginRequest(httpRequest).then(async (response) => {
-            var deferred = Q.defer<azureServiceClientBase.ApiResult>();
-            var statusCode = response.statusCode;
+        this.client.beginRequest(httpRequest).then((response) => {
             tl.debug("Response for get firewall rule " + JSON.stringify(response));
-            if (statusCode === 200) {
-                // Generate Response
-                deferred.resolve(new azureServiceClientBase.ApiResult(null, response));
+            if (response.statusCode === 200) {
+                return new azureServiceClientBase.ApiResult(null, response);
             }
-            else {
-                // Generate exception
-                deferred.reject(new azureServiceClientBase.ApiResult(azureServiceClientBase.ToError(response)));
-            }
-            return deferred.promise;
+            throw new azureServiceClientBase.ApiResult(azureServiceClientBase.ToError(response));
         }).then((apiResult: azureServiceClientBase.ApiResult) => callback(apiResult.error, apiResult.result),
             (error) => callback(error));
     }
@@ -238,25 +215,20 @@ export class FirewallRules {
      * @param firewallRuleName      firewall rule name to be deleted
      * @param retryOption           no of time to retry
      */
-    private _recursiveGetCall(resourceGroupName: string, serverName: string, firewallRuleName: string, retryOption: number, timeToWait: number) : Q.Promise<azureServiceClientBase.ApiResult>{
-        var deferred = Q.defer<azureServiceClientBase.ApiResult>();
-        let waitedTime = 2000 + timeToWait * 2;
-        setTimeout(() => {
-            this.get(resourceGroupName, serverName, firewallRuleName, (error, result, request, response) => {
-                if(error){
-                    if(retryOption > 0){
-                        deferred.resolve(this._recursiveGetCall(resourceGroupName, serverName, firewallRuleName, retryOption - 1, waitedTime));
-                    }else{
-                        deferred.reject(new Error(tl.loc("NotAbleToCreateFirewallRule", error)));
-                    }
-                }
-                else{
-                    deferred.resolve(new azureServiceClientBase.ApiResult(null, result));
+    private async _recursiveGetCall(resourceGroupName: string, serverName: string, firewallRuleName: string, retryOption: number, timeToWait: number): Promise<azureServiceClientBase.ApiResult> {
+        const waitedTime = 2000 + timeToWait * 2;
+        await new Promise(resolve => setTimeout(resolve, waitedTime));
+        return new Promise((resolve, reject) => {
+            this.get(resourceGroupName, serverName, firewallRuleName, (error, result) => {
+                if (!error) {
+                    resolve(new azureServiceClientBase.ApiResult(null, result));
+                } else if (retryOption > 0) {
+                    resolve(this._recursiveGetCall(resourceGroupName, serverName, firewallRuleName, retryOption - 1, waitedTime));
+                } else {
+                    reject(new Error(tl.loc("NotAbleToCreateFirewallRule", error)));
                 }
             });
-        }, waitedTime);
-
-        return deferred.promise;
+        });
     }
 
 }

@@ -2,7 +2,6 @@ import fs = require('fs');
 import path = require('path');
 
 import tl = require('azure-pipelines-task-lib/task');
-import Q = require('q');
 
 import { ApplicationTokenCredentials } from './azure-arm-common';
 import { AzureEndpoint } from './azureModels';
@@ -262,7 +261,6 @@ export class AzureRMEndpoint {
     }
 
     private async _updateAzureStackData(endpoint: AzureEndpoint): Promise<AzureEndpoint> {
-        let dataDeferred = Q.defer<AzureEndpoint>();
         let webRequest = new webClient.WebRequest();
         webRequest.uri = `${endpoint.url}metadata/endpoints?api-version=2015-01-01`;
         webRequest.method = 'GET';

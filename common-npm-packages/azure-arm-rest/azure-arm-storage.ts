@@ -1,7 +1,6 @@
 import path = require('path');
 
 import tl = require('azure-pipelines-task-lib/task');
-import Q = require('q');
 
 import msRestAzure = require('./azure-arm-common');
 import azureServiceClient = require('./AzureServiceClient');
@@ -55,76 +54,52 @@ export class StorageAccounts {
         // Getting all azure rm storage accounts (along with resource group names) for the given subscription.
         httpRequest.uri = this.client.getRequestUri('//subscriptions/{subscriptionId}/providers/Microsoft.Storage/storageAccounts', {});
 
-        var deferred = Q.defer<Model.StorageAccount[]>();
-        var result = [];
-        this.client.beginRequest(httpRequest).then(async (response) => {
-            if (response.statusCode == 200) {
-                if (response.body.value) {
-                    let storageAccounts: Model.StorageAccount[] = response.body.value;
-                    result = result.concat(storageAccounts);
-                }
+        const response = await this.client.beginRequest(httpRequest);
+        if (response.statusCode != 200) {
+            throw azureServiceClientBase.ToError(response);
+        }
 
-                if (response.body.nextLink) {
-                    var nextResult = await this.client.accumulateResultFromPagedResult(response.body.nextLink);
-                    if (nextResult.error) {
-                        deferred.reject(nextResult.error);
-                    }
-
-                    let storageAccounts: Model.StorageAccount[] = nextResult.result;
-                    result = result.concat(storageAccounts);
-                }
-
-                deferred.resolve(result);
+        let result: Model.StorageAccount[] = [];
+        if (response.body.value) {
+            result = result.concat(response.body.value);
+        }
+        if (response.body.nextLink) {
+            const nextResult = await this.client.accumulateResultFromPagedResult(response.body.nextLink);
+            if (nextResult.error) {
+                throw nextResult.error;
             }
-            else {
-                deferred.reject(azureServiceClientBase.ToError(response));
-            }
-        }).catch(function (error) {
-            deferred.reject(error);
-        });
-
-        return deferred.promise;
+            result = result.concat(nextResult.result);
+        }
+        return result;
     }
 
     public async listClassicAndRMAccounts(options): Promise<Model.StorageAccount[]> {
         var httpRequest = new webClient.WebRequest();
-         httpRequest.method = 'GET';
-         httpRequest.headers = this.client.setCustomHeaders(options);
+        httpRequest.method = 'GET';
+        httpRequest.headers = this.client.setCustomHeaders(options);
 
-         // Getting all storage accounts (azure rm and classic, along with resource group names) for the given subscription.
-         httpRequest.uri = "https://management.azure.com/resources?api-version=2014-04-01-preview&%24filter=(subscriptionId%20eq%20'{subscriptionId}')%20and%20(resourceType%20eq%20'microsoft.storage%2Fstorageaccounts'%20or%20resourceType%20eq%20'microsoft.classicstorage%2Fstorageaccounts')";
-         httpRequest.uri = httpRequest.uri.replace('{subscriptionId}', this.client.subscriptionId);
+        // Getting all storage accounts (azure rm and classic, along with resource group names) for the given subscription.
+        httpRequest.uri = "https://management.azure.com/resources?api-version=2014-04-01-preview&%24filter=(subscriptionId%20eq%20'{subscriptionId}')%20and%20(resourceType%20eq%20'microsoft.storage%2Fstorageaccounts'%20or%20resourceType%20eq%20'microsoft.classicstorage%2Fstorageaccounts')";
+        httpRequest.uri = httpRequest.uri.replace('{subscriptionId}', this.client.subscriptionId);
 
-         var deferred = Q.defer<Model.StorageAccount[]>();
-         var result = [];
-         this.client.beginRequest(httpRequest).then(async (response) => {
-             if (response.statusCode == 200) {
-                 if (response.body.value) {
-                     let storageAccounts: Model.StorageAccount[] = response.body.value;
-                     result = result.concat(storageAccounts);
-                 }
+        const response = await this.client.beginRequest(httpRequest);
+        if (response.statusCode != 200) {
+            throw azureServiceClientBase.ToError(response);
+        }
 
-                 if (response.body.nextLink) {
-                     var nextResult = await this.client.accumulateResultFromPagedResult(response.body.nextLink);
-                     if (nextResult.error) {
-                         deferred.reject(nextResult.error);
-                     }
-
-                     let storageAccounts: Model.StorageAccount[] = nextResult.result;
-                     result = result.concat(storageAccounts);
-                 }
-
-                 deferred.resolve(result);
-             }
-             else {
-                 deferred.reject(azureServiceClientBase.ToError(response));
-             }
-         }).catch(function(error) {
-             deferred.reject(error);
-         });
-
-         return deferred.promise;
-     }
+        let result: Model.StorageAccount[] = [];
+        if (response.body.value) {
+            result = result.concat(response.body.value);
+        }
+        if (response.body.nextLink) {
+            const nextResult = await this.client.accumulateResultFromPagedResult(response.body.nextLink);
+            if (nextResult.error) {
+                throw nextResult.error;
+            }
+            result = result.concat(nextResult.result);
+        }
+        return result;
+    }
 
     public async getClassicOrArmAccountByName(accountName: string, options: any): Promise<Model.StorageAccount | undefined> {
         let storageAccounts = await this.getStorageAccountsByUri(
@@ -177,29 +152,22 @@ export class StorageAccounts {
             apiVersion
         );
 
-        var deferred = Q.defer<string[]>();
+        const response = await this.client.beginRequest(httpRequest);
+        if (response.statusCode != 200) {
+            throw azureServiceClientBase.ToError(response);
+        }
+
         var accessKeys: string[] = [];
-        this.client.beginRequest(httpRequest).then((response) => {
-            if (response.statusCode == 200) {
-                if (resourceProvider === "Microsoft.ClassicStorage") {
-                    accessKeys[0] = response.body.primaryKey;
-                    accessKeys[1] = response.body.secondaryKey;
-                } else if (response.body.keys) {
-                    let keys = response.body.keys;
-                    for (let i = 0; i < keys.length; i++) {
-                        accessKeys[i] = keys[i]["value"];
-                    }
-                }
-
-                deferred.resolve(accessKeys);
-            } else {
-                deferred.reject(azureServiceClientBase.ToError(response));
+        if (resourceProvider === "Microsoft.ClassicStorage") {
+            accessKeys[0] = response.body.primaryKey;
+            accessKeys[1] = response.body.secondaryKey;
+        } else if (response.body.keys) {
+            let keys = response.body.keys;
+            for (let i = 0; i < keys.length; i++) {
+                accessKeys[i] = keys[i]["value"];
             }
-        }).catch(function (error) {
-            deferred.reject(error);
-        });
-
-        return deferred.promise;
+        }
+        return accessKeys;
     }
 
     public async get(storageAccountName: string): Promise<Model.StorageAccount> {
