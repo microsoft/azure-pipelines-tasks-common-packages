@@ -71,13 +71,16 @@ export function ScopeTokenTests(defaultTimeout = 2000) {
     });
 
     describe('MSAL proxy network client', () => {
-        it('sends authenticated GET and POST requests and parses the response', async function () {
+        it('sends authenticated GET and POST requests through the configured proxy even when NO_PROXY matches', async function () {
             this.timeout(defaultTimeout);
 
             const previousUsername = process.env["AGENT_PROXYUSERNAME"];
             const previousPassword = process.env["AGENT_PROXYPASSWORD"];
+            const previousNoProxy = process.env["NO_PROXY"];
             const requests: { method: string; path: string; authorization: string; body: string }[] = [];
-            const proxyServer = http.createServer();
+            const proxyServer = http.createServer((_request, response) => {
+                response.writeHead(500).end(JSON.stringify({ error: 'Unexpected direct request' }));
+            });
             proxyServer.on('connect', (request, socket) => {
                 let requestBuffer = Buffer.alloc(0);
                 socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
@@ -118,6 +121,7 @@ export function ScopeTokenTests(defaultTimeout = 2000) {
             try {
                 process.env["AGENT_PROXYUSERNAME"] = "proxy-user";
                 process.env["AGENT_PROXYPASSWORD"] = "proxy-password";
+                process.env["NO_PROXY"] = "127.0.0.1";
                 await new Promise<void>(resolve => proxyServer.listen(0, '127.0.0.1', resolve));
                 const address = proxyServer.address() as import('net').AddressInfo;
                 const credentials: any = new ApplicationTokenCredentials(
@@ -137,11 +141,12 @@ export function ScopeTokenTests(defaultTimeout = 2000) {
                     undefined,
                     true
                 );
-                const networkClient = credentials.getProxyClient(new URL(`http://127.0.0.1:${address.port}`));
-                const getResponse = await networkClient.sendGetRequestAsync('http://resource.example/get', {
+                const proxyUrl = `http://127.0.0.1:${address.port}`;
+                const networkClient = credentials.getProxyClient(new URL(proxyUrl));
+                const getResponse = await networkClient.sendGetRequestAsync(`${proxyUrl}/get`, {
                     headers: { 'x-request': 'get' }
                 });
-                const postResponse = await networkClient.sendPostRequestAsync('http://resource.example/post', {
+                const postResponse = await networkClient.sendPostRequestAsync(`${proxyUrl}/post`, {
                     headers: { 'x-request': 'post' },
                     body: 'request-body'
                 });
@@ -165,6 +170,11 @@ export function ScopeTokenTests(defaultTimeout = 2000) {
                     delete process.env["AGENT_PROXYPASSWORD"];
                 } else {
                     process.env["AGENT_PROXYPASSWORD"] = previousPassword;
+                }
+                if (previousNoProxy === undefined) {
+                    delete process.env["NO_PROXY"];
+                } else {
+                    process.env["NO_PROXY"] = previousNoProxy;
                 }
             }
         });

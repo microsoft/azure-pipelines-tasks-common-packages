@@ -267,7 +267,9 @@ export class ApplicationTokenCredentials {
             proxy: {
                 proxyUrl: proxyURL,
                 proxyUsername: agentProxyUsername,
-                proxyPassword: agentProxyPassword
+                proxyPassword: agentProxyPassword,
+                // buildMSAL already checked the agent's bypass list; don't apply NO_PROXY here.
+                proxyBypassHosts: []
             }
         });
 
