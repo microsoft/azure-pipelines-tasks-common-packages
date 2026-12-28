@@ -316,12 +316,12 @@ export class AzureAppServiceUtility {
                 }
             }
 
-            console.log(tl.loc('UpdatingAppServiceConfigurationSettings', JSON.stringify(properties)));
+            tl.writeExternalOutput(tl.loc('UpdatingAppServiceStartupConfiguration') + '\n', { source: 'remote', vsoCommandMode: 'blockOnly' });
             await this._appService.patchConfiguration({'properties': properties});
             console.log(tl.loc('UpdatedAppServiceConfigurationSettings'));
         }
         else {
-            tl.debug(`Skipped updating the values. linuxFxVersion: ${linuxFxVersion} : appCommandLine: ${appCommandLine}`)
+            tl.debug('Skipped updating App Service configuration because it is unchanged.');
         }
     }
 

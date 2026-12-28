@@ -28,7 +28,7 @@ async function run() {
                 assert(loadIdentity, "Azure Identity must not load on handlers below Node 22, regardless of the feature flag");
                 return {};
             }
-            if (request === "msalv1" || request === "msalv3") {
+            if (request === "@azure/msal-node") {
                 msalClient = request;
             }
             return originalLoad.apply(this, arguments);
@@ -142,7 +142,7 @@ async function run() {
         const token = await creds.acquireTokenForScope("appservice");
         assert.strictEqual(token, useIdentity ? "MOCK_IDENTITY_TOKEN" : "MOCK_MSAL_TOKEN");
         assert.strictEqual(identityLoads, loadIdentity ? 1 : 0);
-        assert.strictEqual(msalClient, runtime < 16 ? "msalv1" : "msalv3");
+        assert.strictEqual(msalClient, "@azure/msal-node");
         assert.strictEqual(identityCalls, useIdentity ? 1 : 0);
         assert.strictEqual(msalCalls, useIdentity ? 0 : 1);
         assert.strictEqual(federatedTokens, 0, "non-WIF schemes must not fetch an OIDC assertion");

@@ -378,7 +378,7 @@ class ScopeTokenTests {
         }
     }
 
-    // Feature enabled and scope mapped, but running on Node <16 (@azure/identity unavailable) ->
+    // Feature enabled and scope mapped, but running on Node <22 (@azure/identity unavailable) ->
     // uses MSAL (getMSALToken) with the mapped scope instead, still returns the App
     // Service-audience token, no ARM compromise.
     public static async scopedTokenSuccessOnLegacyNode() {

@@ -8,6 +8,7 @@ import { runAcrAuthenticationCompatibilityTests } from './acrAuthenticationCompa
 import { runBaseImageDetailsTests } from './baseImageDetailsTests';
 import { runBaseImageNameTests } from './baseImageNameTests';
 import { runContainerConnectionPathContainmentTests } from './containerConnectionPathContainmentTests';
+import { runRegistryAuthenticationTokenTests } from './registryAuthenticationTokenTests';
 
 describe('docker-common suite', () => {
     describe('Docker command output sanitization', runDockerCommandSanitizationTests);
@@ -20,4 +21,5 @@ describe('docker-common suite', () => {
     describe('Base image details behavior', runBaseImageDetailsTests);
     describe('Base image name Dockerfile parsing', runBaseImageNameTests);
     describe('ContainerConnection path containment', runContainerConnectionPathContainmentTests);
+    describe('Registry authentication token handling', runRegistryAuthenticationTokenTests);
 });
