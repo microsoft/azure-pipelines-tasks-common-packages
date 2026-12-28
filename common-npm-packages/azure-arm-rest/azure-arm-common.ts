@@ -266,8 +266,8 @@ export class ApplicationTokenCredentials {
         const client = new httpClient.HttpClient(null, null, {
             proxy: {
                 proxyUrl: proxyURL,
-                proxyUsername: agentProxyUsername,
-                proxyPassword: agentProxyPassword,
+                proxyUsername: agentProxyUsername || undefined,
+                proxyPassword: agentProxyUsername ? agentProxyPassword || "" : undefined,
                 // buildMSAL already checked the agent's bypass list; don't apply NO_PROXY here.
                 proxyBypassHosts: []
             }

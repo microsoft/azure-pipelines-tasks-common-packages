@@ -119,11 +119,56 @@ export function ScopeTokenTests(defaultTimeout = 2000) {
             });
 
             try {
-                process.env["AGENT_PROXYUSERNAME"] = "proxy-user";
-                process.env["AGENT_PROXYPASSWORD"] = "proxy-password";
                 process.env["NO_PROXY"] = "127.0.0.1";
                 await new Promise<void>(resolve => proxyServer.listen(0, '127.0.0.1', resolve));
                 const address = proxyServer.address() as import('net').AddressInfo;
+                const proxyUrl = `http://127.0.0.1:${address.port}`;
+                const proxyCredentials = [
+                    { username: 'proxy-user', password: 'proxy-password', authorization: 'Basic cHJveHktdXNlcjpwcm94eS1wYXNzd29yZA==' },
+                    { username: 'proxy-user', password: '', authorization: 'Basic cHJveHktdXNlcjo=' },
+                    { username: '', password: 'proxy-password', authorization: undefined }
+                ];
+
+                for (const [index, proxyCredential] of proxyCredentials.entries()) {
+                    if (proxyCredential.username) {
+                        process.env["AGENT_PROXYUSERNAME"] = proxyCredential.username;
+                    } else {
+                        delete process.env["AGENT_PROXYUSERNAME"];
+                    }
+                    if (proxyCredential.password) {
+                        process.env["AGENT_PROXYPASSWORD"] = proxyCredential.password;
+                    } else {
+                        delete process.env["AGENT_PROXYPASSWORD"];
+                    }
+
+                    const credentials: any = new ApplicationTokenCredentials(
+                        'service-connection',
+                        'client-id',
+                        'tenant-id',
+                        'client-secret',
+                        'https://management.azure.com/',
+                        'https://login.microsoftonline.com/',
+                        'https://management.azure.com/',
+                        false,
+                        undefined,
+                        undefined,
+                        undefined,
+                        undefined,
+                        undefined,
+                        undefined,
+                        true
+                    );
+                    const networkClient = credentials.getProxyClient(new URL(proxyUrl));
+                    const getResponse = await networkClient.sendGetRequestAsync(`${proxyUrl}/get/${index}`, {
+                        headers: { 'x-request': 'get' }
+                    });
+
+                    assert.strictEqual(getResponse.status, 200);
+                    assert.deepStrictEqual(getResponse.body, { access_token: 'proxy-token' });
+                    assert.strictEqual(getResponse.headers['x-proxy-response'], 'verified');
+                    assert.strictEqual(requests[index].authorization, proxyCredential.authorization);
+                }
+
                 const credentials: any = new ApplicationTokenCredentials(
                     'service-connection',
                     'client-id',
@@ -141,24 +186,17 @@ export function ScopeTokenTests(defaultTimeout = 2000) {
                     undefined,
                     true
                 );
-                const proxyUrl = `http://127.0.0.1:${address.port}`;
                 const networkClient = credentials.getProxyClient(new URL(proxyUrl));
-                const getResponse = await networkClient.sendGetRequestAsync(`${proxyUrl}/get`, {
-                    headers: { 'x-request': 'get' }
-                });
                 const postResponse = await networkClient.sendPostRequestAsync(`${proxyUrl}/post`, {
                     headers: { 'x-request': 'post' },
                     body: 'request-body'
                 });
 
-                assert.strictEqual(getResponse.status, 200);
-                assert.deepStrictEqual(getResponse.body, { access_token: 'proxy-token' });
-                assert.strictEqual(getResponse.headers['x-proxy-response'], 'verified');
                 assert.strictEqual(postResponse.status, 200);
                 assert.deepStrictEqual(postResponse.body, { access_token: 'proxy-token' });
-                assert.deepStrictEqual(requests.map(request => request.method), ['GET', 'POST']);
-                assert(requests.every(request => request.authorization === 'Basic cHJveHktdXNlcjpwcm94eS1wYXNzd29yZA=='));
-                assert.strictEqual(requests[1].body, 'request-body');
+                assert.deepStrictEqual(requests.map(request => request.method), ['GET', 'GET', 'GET', 'POST']);
+                assert.strictEqual(requests[3].authorization, undefined);
+                assert.strictEqual(requests[3].body, 'request-body');
             } finally {
                 await new Promise<void>(resolve => proxyServer.close(() => resolve()));
                 if (previousUsername === undefined) {
