@@ -1,6 +1,6 @@
 {
     "name": "azure-pipelines-tasks-azure-arm-rest",
-    "version": "4.285.0",
+    "version": "4.285.1",
     "description": "Common Lib for Azure ARM REST apis",
     "repository": {
         "type": "git",
