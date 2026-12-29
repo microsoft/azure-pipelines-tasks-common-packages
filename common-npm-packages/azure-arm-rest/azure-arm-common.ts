@@ -3,11 +3,9 @@ import fs = require('fs');
 import path = require('path');
 import querystring = require('querystring');
 
-import { Mutex } from 'async-mutex';
 import { getHandlerFromToken, WebApi } from 'azure-devops-node-api';
 import tl = require('azure-pipelines-task-lib/task');
-import { HttpsProxyAgent } from 'https-proxy-agent';
-import fetch = require('node-fetch');
+import httpClient = require('typed-rest-client/HttpClient');
 import jwt = require('jsonwebtoken');
 
 import azCliUtility = require('./azCliUtility');
@@ -54,14 +52,13 @@ export class ApplicationTokenCredentials {
     private msalInstance: any; //msal.ConfidentialClientApplication
     private scopes: any;
     private allowScopeLevelToken: boolean;
+    private tokenQueue: Promise<void> = Promise.resolve();
 
     // Records the audience/outcome of the most recent acquireTokenForScope call so callers
     // (e.g. the Kudu auth layer) can emit a single unified auth-mode telemetry event without
     // re-deriving the scoped-vs-broad decision. Non-sensitive metadata only - never a token.
     private _lastRequestedAudience: string = undefined;
     private _lastScopeOutcome: string = undefined;
-
-    private readonly tokenMutex: Mutex;
 
     constructor(
         connectedServiceName: string,
@@ -149,7 +146,6 @@ export class ApplicationTokenCredentials {
         this.useMSAL = useMSAL;
         this.scopes = scopes;
         this.allowScopeLevelToken = allowScopeLevelToken || false;
-        this.tokenMutex = new Mutex();
     }
 
     /**
@@ -195,17 +191,12 @@ export class ApplicationTokenCredentials {
         return this.useMSAL;
     }
 
-    public async getToken(force?: boolean): Promise<string> {
-        // run exclusively to prevent race conditions
-        const release = await this.tokenMutex.acquire();
-
-        try {
-            const promisedTokenResult = this.getUseMSAL() ? this.getMSALToken(force) : this.getADALToken(force);
-            return await promisedTokenResult;
-        } finally {
-            // release it for every situation
-            release();
-        }
+    public getToken(force?: boolean): Promise<string> {
+        const tokenResult = this.tokenQueue.then(() =>
+            this.getUseMSAL() ? this.getMSALToken(force) : this.getADALToken(force)
+        );
+        this.tokenQueue = tokenResult.then(() => undefined, () => undefined);
+        return tokenResult;
     }
 
     private static async initOIDCToken(connection: WebApi, projectId: string, hub: string, planId: string, jobId: string, serviceConnectionId: string, retryCount: number = 0, timeToWait: number = 2000): Promise<string> {
@@ -261,44 +252,53 @@ export class ApplicationTokenCredentials {
     }
 
     private getProxyClient(agentProxyURL: URL): any /*msal.INetworkModule*/ {
-        let proxyURL = `${agentProxyURL.protocol}//${agentProxyURL.host}`;
+        const proxyURL = `${agentProxyURL.protocol}//${agentProxyURL.host}`;
 
         const agentProxyUsername: string = tl.getVariable("agent.proxyusername");
         const agentProxyPassword: string = tl.getVariable("agent.proxypassword");
 
-        const encodedProxyUsername: string = agentProxyUsername ? encodeURIComponent(agentProxyUsername) : '';
-        const encodedProxyPassword: string = agentProxyPassword ? encodeURIComponent(agentProxyPassword) : '';
-
         if (agentProxyUsername) {
-            // basic auth
-            proxyURL = `${agentProxyURL.protocol}//${encodedProxyUsername}:${encodedProxyPassword}@${agentProxyURL.host}`;
-            tl.debug(`MSAL - Proxy setup with auth is: ${agentProxyURL.protocol}//${encodedProxyUsername}:***@${agentProxyURL.host}`);
+            tl.debug(`MSAL - Proxy setup with auth is: ${proxyURL}`);
         } else {
-            // no auth
             tl.debug(`MSAL - Proxy setup with no-auth is: ${proxyURL}`);
         }
 
-        // direct usage of msalConfig.system.proxyUrl is not available at the moment due to the fact that Object.fromEntries requires >=Node12
-        const proxyAgent = new HttpsProxyAgent(proxyURL);
+        const client = new httpClient.HttpClient(null, null, {
+            allowRedirects: false,
+            proxy: {
+                proxyUrl: proxyURL,
+                proxyUsername: agentProxyUsername || undefined,
+                proxyPassword: agentProxyUsername ? agentProxyPassword || "" : undefined,
+                // buildMSAL already checked the agent's bypass list; don't apply NO_PROXY here.
+                proxyBypassHosts: []
+            }
+        });
+
+        const sendRequest = async (method: string, url: string, options: any) => {
+            const response = method === "GET"
+                ? await client.get(url, options && options.headers)
+                : await client.post(url, options && options.body || "", options && options.headers);
+
+            const headers: Record<string, string> = {};
+            for (const [name, value] of Object.entries(response.message.headers)) {
+                if (value !== undefined) {
+                    headers[name] = Array.isArray(value) ? value.join(", ") : value;
+                }
+            }
+
+            return {
+                status: response.message.statusCode,
+                headers,
+                body: JSON.parse(await response.readBody())
+            };
+        };
 
         const proxyNetworkClient: any /*msal.INetworkModule*/ = {
             async sendGetRequestAsync(url, options) {
-                const customOptions = { ...options, ...{ method: "GET", agent: proxyAgent } }
-                const response = await fetch(url, customOptions);
-                return {
-                    status: response.status,
-                    headers: Object.create(Object.prototype, response.headers.raw()),
-                    body: await response.json()
-                }
+                return sendRequest("GET", url, options);
             },
             async sendPostRequestAsync(url, options) {
-                const customOptions = { ...options, ...{ method: "POST", agent: proxyAgent } }
-                const response = await fetch(url, customOptions);
-                return {
-                    status: response.status,
-                    headers: Object.create(Object.prototype, response.headers.raw()),
-                    body: await response.json()
-                }
+                return sendRequest("POST", url, options);
             }
         };
 

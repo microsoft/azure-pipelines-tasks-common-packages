@@ -1,13 +1,35 @@
 import assert = require("assert");
+import Module = require("module");
 import type { ApplicationTokenCredentials as Credentials } from '../azure-arm-common';
 
-// These credential-constructor tests exercise the modern path independently of the CI host.
+// Exercise the modern path on older CI hosts without loading Azure Identity or rewriting its exports.
 const originalNodeVersion = process.version;
+const identityPath = require.resolve("@azure/identity");
+const originalIdentityModule = require.cache[identityPath];
+const mockIdentityModule = new Module(identityPath);
+mockIdentityModule.exports = {
+    WorkloadIdentityCredential: class {
+        constructor(public readonly options: unknown) {}
+    },
+    ClientSecretCredential: class {
+        constructor(_tenantId: string, _clientId: string, _secret: string, public readonly options: unknown) {}
+    },
+    ClientCertificateCredential: class {
+        constructor(_tenantId: string, _clientId: string, _certificatePath: string, public readonly options: unknown) {}
+    }
+};
+mockIdentityModule.loaded = true;
 let ApplicationTokenCredentials: typeof Credentials;
 try {
     Object.defineProperty(process, "version", { value: "v24.0.0", configurable: true });
+    require.cache[identityPath] = mockIdentityModule;
     ApplicationTokenCredentials = require("../azure-arm-common").ApplicationTokenCredentials;
 } finally {
+    if (originalIdentityModule) {
+        require.cache[identityPath] = originalIdentityModule;
+    } else {
+        delete require.cache[identityPath];
+    }
     Object.defineProperty(process, "version", { value: originalNodeVersion, configurable: true });
 }
 
@@ -18,7 +40,6 @@ import os = require('os');
 import path = require('path');
 import tl = require('azure-pipelines-task-lib/task');
 
-const azureIdentity = require("@azure/identity");
 const scopeFeatureVariable = "DISTRIBUTEDTASK_TASKS_ALLOWSCOPELEVELTOKEN";
 const proxyEnvironmentVariables = [
     "AGENT_PROXYURL",
@@ -136,15 +157,7 @@ class ScopeTokenTests {
     public static async credentialConstructorsReceiveProxyOptions() {
         const originalProxyEnvironment = ScopeTokenTests.captureProxyEnvironment();
         const originalAgentTempDirectory = process.env["AGENT_TEMPDIRECTORY"];
-        const originalDescriptors = {
-            WorkloadIdentityCredential: Object.getOwnPropertyDescriptor(azureIdentity, "WorkloadIdentityCredential"),
-            ClientSecretCredential: Object.getOwnPropertyDescriptor(azureIdentity, "ClientSecretCredential"),
-            ClientCertificateCredential: Object.getOwnPropertyDescriptor(azureIdentity, "ClientCertificateCredential")
-        };
         let tempDirectory: string;
-        let workloadIdentityOptions: any;
-        let clientSecretOptions: any;
-        let clientCertificateOptions: any;
 
         try {
             process.env["AGENT_PROXYURL"] = "http://proxy.example.test:8080";
@@ -153,31 +166,6 @@ class ScopeTokenTests {
             process.env["AGENT_PROXYBYPASSLIST"] = "[]";
             tempDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "azure-arm-rest-proxy-"));
             process.env["AGENT_TEMPDIRECTORY"] = tempDirectory;
-
-            Object.defineProperty(azureIdentity, "WorkloadIdentityCredential", {
-                configurable: true,
-                value: class {
-                    constructor(options: any) {
-                        workloadIdentityOptions = options;
-                    }
-                }
-            });
-            Object.defineProperty(azureIdentity, "ClientSecretCredential", {
-                configurable: true,
-                value: class {
-                    constructor(_tenantId: string, _clientId: string, _secret: string, options: any) {
-                        clientSecretOptions = options;
-                    }
-                }
-            });
-            Object.defineProperty(azureIdentity, "ClientCertificateCredential", {
-                configurable: true,
-                value: class {
-                    constructor(_tenantId: string, _clientId: string, _certificatePath: string, options: any) {
-                        clientCertificateOptions = options;
-                    }
-                }
-            });
 
             const workloadIdentityCreds: any = new ApplicationTokenCredentials(
                 "MOCK_SERVICE_CONNECTION",
@@ -199,11 +187,11 @@ class ScopeTokenTests {
                 { appservice: "https://appservice/.default" }
             );
             workloadIdentityCreds.getFederatedToken = async () => "DUMMY_FEDERATED_TOKEN";
-            const workloadIdentityCredential = await workloadIdentityCreds.buildCredentialByScheme();
-            workloadIdentityCreds.deleteFederatedTokenFile(workloadIdentityCredential.tokenFilePath);
+            const { credential: workloadIdentityCredential, tokenFilePath } = await workloadIdentityCreds.buildCredentialByScheme();
+            workloadIdentityCreds.deleteFederatedTokenFile(tokenFilePath);
 
             const clientSecretCreds: any = makeCreds(true, { appservice: "https://appservice/.default" });
-            await clientSecretCreds.buildCredentialByScheme();
+            const { credential: clientSecretCredential } = await clientSecretCreds.buildCredentialByScheme();
 
             const clientCertificateCreds: any = new ApplicationTokenCredentials(
                 "MOCK_SERVICE_CONNECTION",
@@ -224,7 +212,7 @@ class ScopeTokenTests {
                 true,
                 { appservice: "https://appservice/.default" }
             );
-            await clientCertificateCreds.buildCredentialByScheme();
+            const { credential: clientCertificateCredential } = await clientCertificateCreds.buildCredentialByScheme();
 
             const expectedProxyOptions = {
                 host: "http://proxy.example.test",
@@ -232,17 +220,14 @@ class ScopeTokenTests {
                 username: "proxy-user",
                 password: "proxy-password"
             };
-            assert.deepStrictEqual(workloadIdentityOptions.proxyOptions, expectedProxyOptions);
-            assert.deepStrictEqual(clientSecretOptions.proxyOptions, expectedProxyOptions);
-            assert.deepStrictEqual(clientCertificateOptions.proxyOptions, expectedProxyOptions);
+            assert.deepStrictEqual(workloadIdentityCredential.options.proxyOptions, expectedProxyOptions);
+            assert.deepStrictEqual(clientSecretCredential.options.proxyOptions, expectedProxyOptions);
+            assert.deepStrictEqual(clientCertificateCredential.options.proxyOptions, expectedProxyOptions);
             console.log("PROXY_CONSTRUCTOR_OPTIONS: applied");
         } catch (error) {
             console.log(error);
             tl.setResult(tl.TaskResult.Failed, 'credentialConstructorsReceiveProxyOptions should have passed but failed');
         } finally {
-            Object.defineProperty(azureIdentity, "WorkloadIdentityCredential", originalDescriptors.WorkloadIdentityCredential);
-            Object.defineProperty(azureIdentity, "ClientSecretCredential", originalDescriptors.ClientSecretCredential);
-            Object.defineProperty(azureIdentity, "ClientCertificateCredential", originalDescriptors.ClientCertificateCredential);
             ScopeTokenTests.restoreProxyEnvironment(originalProxyEnvironment);
             if (originalAgentTempDirectory === undefined) {
                 delete process.env["AGENT_TEMPDIRECTORY"];
