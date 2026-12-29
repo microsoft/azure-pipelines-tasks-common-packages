@@ -82,8 +82,8 @@ export function ScopeTokenTests(defaultTimeout = 2000) {
                 response.writeHead(500).end(JSON.stringify({ error: 'Unexpected direct request' }));
             });
             proxyServer.on('connect', (request, socket) => {
-                let requestBuffer = Buffer.alloc(0);
                 socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+                let requestBuffer = Buffer.alloc(0);
                 socket.on('data', chunk => {
                     requestBuffer = Buffer.concat([requestBuffer, chunk]);
                     const headersEnd = requestBuffer.indexOf('\r\n\r\n');
@@ -99,6 +99,7 @@ export function ScopeTokenTests(defaultTimeout = 2000) {
                     }
 
                     const [requestLine] = requestHeaders.split('\r\n');
+                    const isRedirect = requestLine.includes('/redirect');
                     requests.push({
                         method: requestLine.split(' ')[0],
                         path: requestLine.split(' ')[1],
@@ -108,7 +109,7 @@ export function ScopeTokenTests(defaultTimeout = 2000) {
 
                     const responseBody = JSON.stringify({ access_token: 'proxy-token' });
                     socket.end(
-                        'HTTP/1.1 200 OK\r\n' +
+                        (isRedirect ? 'HTTP/1.1 302 Found\r\nLocation: http://redirect-target.invalid/token\r\n' : 'HTTP/1.1 200 OK\r\n') +
                         'Content-Type: application/json\r\n' +
                         'X-Proxy-Response: verified\r\n' +
                         `Content-Length: ${Buffer.byteLength(responseBody)}\r\n` +
@@ -197,6 +198,14 @@ export function ScopeTokenTests(defaultTimeout = 2000) {
                 assert.deepStrictEqual(requests.map(request => request.method), ['GET', 'GET', 'GET', 'POST']);
                 assert.strictEqual(requests[3].authorization, undefined);
                 assert.strictEqual(requests[3].body, 'request-body');
+
+                const redirectResponse = await networkClient.sendPostRequestAsync(`${proxyUrl}/redirect`, {
+                    headers: { 'x-request': 'redirect' },
+                    body: 'sensitive-request-body'
+                });
+                assert.strictEqual(redirectResponse.status, 302);
+                assert.strictEqual(requests.length, 5, 'the redirected request must not be sent');
+                assert.strictEqual(requests[4].body, 'sensitive-request-body');
             } finally {
                 await new Promise<void>(resolve => proxyServer.close(() => resolve()));
                 if (previousUsername === undefined) {

@@ -264,6 +264,7 @@ export class ApplicationTokenCredentials {
         }
 
         const client = new httpClient.HttpClient(null, null, {
+            allowRedirects: false,
             proxy: {
                 proxyUrl: proxyURL,
                 proxyUsername: agentProxyUsername || undefined,
