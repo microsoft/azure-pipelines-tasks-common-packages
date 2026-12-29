@@ -10,22 +10,15 @@ const openSSLUrls = {
     'openssl3.5.10': 'https://vstsagenttools.blob.core.windows.net/tools/openssl/3.5.10/M284/openssl.zip'
 };
 
-util.rm('-rf', buildPath);
+fs.rmSync(buildPath, { recursive: true, force: true });
 util.run(path.join(__dirname, 'node_modules/.bin/tsc') + ' --outDir ' + buildPath);
 
-util.cp(path.join(__dirname, 'package.json'), buildPath);
-util.cp(path.join(__dirname, 'package-lock.json'), buildPath);
-util.cp(path.join(__dirname, 'module.json'), buildPath);
-util.cp(path.join('./Tests', 'package.json'), path.join(buildPath, 'Tests'));
-util.cp(path.join('./Tests', 'package-lock.json'), path.join(buildPath, 'Tests'));
+for (const relativePath of ['package.json', 'package-lock.json', 'module.json', 'Tests/package.json', 'Tests/package-lock.json', 'Strings', 'node_modules']) {
+    fs.cpSync(path.join(__dirname, relativePath), path.join(buildPath, relativePath), { recursive: true, verbatimSymlinks: true });
+}
 
 for (const version in openSSLUrls) {
     const openSSLDirectoryPath = path.join(__dirname, '_download', version);
-    const opensslUrl = openSSLUrls[version];
-    const targetPath = downloadArchive(opensslUrl, openSSLDirectoryPath);
-    util.mkdir(path.join(buildPath, version));
-    util.cp('-r', path.join(targetPath, '*'), path.join(buildPath, version));
+    const targetPath = downloadArchive(openSSLUrls[version], openSSLDirectoryPath);
+    fs.cpSync(targetPath, path.join(buildPath, version), { recursive: true });
 }
-
-util.cp('-r', 'Strings', buildPath);
-util.cp('-r', 'node_modules', buildPath);
