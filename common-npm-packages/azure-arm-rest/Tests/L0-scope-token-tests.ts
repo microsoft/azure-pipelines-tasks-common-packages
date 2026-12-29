@@ -1,5 +1,9 @@
 import assert = require("assert");
+import fs = require("fs");
 import http = require("http");
+import https = require("https");
+import os = require("os");
+import tls = require("tls");
 import * as ttm from 'azure-pipelines-task-lib/mock-test';
 import * as path from 'path';
 import { execFileSync } from 'child_process';
@@ -8,27 +12,27 @@ import { ApplicationTokenCredentials } from '../azure-arm-common';
 import webClient = require('../webClient');
 
 export function ScopeTokenTests(defaultTimeout = 2000) {
-    describe('token acquisition serialization', () => {
-        function createCredentials(): any {
-            return new ApplicationTokenCredentials(
-                'service-connection',
-                'client-id',
-                'tenant-id',
-                'client-secret',
-                'https://management.azure.com/',
-                'https://login.microsoftonline.com/',
-                'https://management.azure.com/',
-                false,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                true
-            );
-        }
+    function createCredentials(): any {
+        return new ApplicationTokenCredentials(
+            'service-connection',
+            'client-id',
+            'tenant-id',
+            'client-secret',
+            'https://management.azure.com/',
+            'https://login.microsoftonline.com/',
+            'https://management.azure.com/',
+            false,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            true
+        );
+    }
 
+    describe('token acquisition serialization', () => {
         it('serializes token requests, including forced refreshes', async () => {
             const credentials = createCredentials();
             let activeRequests = 0;
@@ -71,7 +75,7 @@ export function ScopeTokenTests(defaultTimeout = 2000) {
     });
 
     describe('MSAL proxy network client', () => {
-        it('sends authenticated GET and POST requests through the configured proxy even when NO_PROXY matches', async function () {
+        it('uses the configured proxy when NO_PROXY matches and does not follow redirects', async function () {
             this.timeout(defaultTimeout);
 
             const previousUsername = process.env["AGENT_PROXYUSERNAME"];
@@ -142,24 +146,7 @@ export function ScopeTokenTests(defaultTimeout = 2000) {
                         delete process.env["AGENT_PROXYPASSWORD"];
                     }
 
-                    const credentials: any = new ApplicationTokenCredentials(
-                        'service-connection',
-                        'client-id',
-                        'tenant-id',
-                        'client-secret',
-                        'https://management.azure.com/',
-                        'https://login.microsoftonline.com/',
-                        'https://management.azure.com/',
-                        false,
-                        undefined,
-                        undefined,
-                        undefined,
-                        undefined,
-                        undefined,
-                        undefined,
-                        true
-                    );
-                    const networkClient = credentials.getProxyClient(new URL(proxyUrl));
+                    const networkClient = createCredentials().getProxyClient(new URL(proxyUrl));
                     const getResponse = await networkClient.sendGetRequestAsync(`${proxyUrl}/get/${index}`, {
                         headers: { 'x-request': 'get' }
                     });
@@ -170,42 +157,14 @@ export function ScopeTokenTests(defaultTimeout = 2000) {
                     assert.strictEqual(requests[index].authorization, proxyCredential.authorization);
                 }
 
-                const credentials: any = new ApplicationTokenCredentials(
-                    'service-connection',
-                    'client-id',
-                    'tenant-id',
-                    'client-secret',
-                    'https://management.azure.com/',
-                    'https://login.microsoftonline.com/',
-                    'https://management.azure.com/',
-                    false,
-                    undefined,
-                    undefined,
-                    undefined,
-                    undefined,
-                    undefined,
-                    undefined,
-                    true
-                );
-                const networkClient = credentials.getProxyClient(new URL(proxyUrl));
-                const postResponse = await networkClient.sendPostRequestAsync(`${proxyUrl}/post`, {
-                    headers: { 'x-request': 'post' },
-                    body: 'request-body'
-                });
-
-                assert.strictEqual(postResponse.status, 200);
-                assert.deepStrictEqual(postResponse.body, { access_token: 'proxy-token' });
-                assert.deepStrictEqual(requests.map(request => request.method), ['GET', 'GET', 'GET', 'POST']);
-                assert.strictEqual(requests[3].authorization, undefined);
-                assert.strictEqual(requests[3].body, 'request-body');
-
+                const networkClient = createCredentials().getProxyClient(new URL(proxyUrl));
                 const redirectResponse = await networkClient.sendPostRequestAsync(`${proxyUrl}/redirect`, {
                     headers: { 'x-request': 'redirect' },
                     body: 'sensitive-request-body'
                 });
                 assert.strictEqual(redirectResponse.status, 302);
-                assert.strictEqual(requests.length, 5, 'the redirected request must not be sent');
-                assert.strictEqual(requests[4].body, 'sensitive-request-body');
+                assert.strictEqual(requests.length, 4, 'the redirected request must not be sent');
+                assert.strictEqual(requests[3].body, 'sensitive-request-body');
             } finally {
                 await new Promise<void>(resolve => proxyServer.close(() => resolve()));
                 if (previousUsername === undefined) {
@@ -223,6 +182,97 @@ export function ScopeTokenTests(defaultTimeout = 2000) {
                 } else {
                     process.env["NO_PROXY"] = previousNoProxy;
                 }
+            }
+        });
+
+        it('sends an authenticated HTTPS POST through the configured proxy', async function () {
+            this.timeout(defaultTimeout * 3);
+
+            const previousUsername = process.env["AGENT_PROXYUSERNAME"];
+            const previousPassword = process.env["AGENT_PROXYPASSWORD"];
+            const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'arm-rest-proxy-'));
+            const proxyServer = http.createServer();
+            const connect = tls.connect;
+            let tunnelSocket: import('stream').Duplex;
+
+            try {
+                const openssl = process.platform === 'win32'
+                    ? path.join(__dirname, '..', 'openssl3.5.10', 'openssl.exe')
+                    : 'openssl';
+                const keyPath = path.join(directory, 'key.pem');
+                const certPath = path.join(directory, 'cert.pem');
+                const configPath = path.join(directory, 'openssl.cnf');
+                fs.writeFileSync(configPath, '[req]\ndistinguished_name = dn\n[dn]\n');
+                execFileSync(openssl, [
+                    'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1',
+                    '-nodes', '-keyout', keyPath, '-out', certPath, '-days', '1',
+                    '-subj', '/CN=localhost', '-config', configPath
+                ], { timeout: defaultTimeout * 2, windowsHide: true, stdio: 'pipe' });
+
+                const cert = fs.readFileSync(certPath);
+                let targetRequest: { method: string; url: string; body: string };
+                const target = https.createServer({ key: fs.readFileSync(keyPath), cert }, (request, response) => {
+                    let body = '';
+                    request.setEncoding('utf8');
+                    request.on('data', chunk => { body += chunk; });
+                    request.on('end', () => {
+                        targetRequest = { method: request.method, url: request.url, body };
+                        response.writeHead(200, { 'Content-Type': 'application/json', Connection: 'close' });
+                        response.end(JSON.stringify({ access_token: 'proxy-token' }));
+                    });
+                });
+
+                let authorization: string;
+                proxyServer.on('connect', (request, socket, head) => {
+                    tunnelSocket = socket;
+                    authorization = request.headers['proxy-authorization'];
+                    socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+                    if (head.length > 0) {
+                        socket.unshift(head);
+                    }
+                    target.emit('connection', socket);
+                });
+                await new Promise<void>((resolve, reject) => {
+                    proxyServer.once('error', reject);
+                    proxyServer.listen(0, '127.0.0.1', resolve);
+                });
+                const { port } = proxyServer.address() as import('net').AddressInfo;
+
+                // Trust the ephemeral certificate only for TLS inside this test's CONNECT tunnel.
+                Object.assign(tls, {
+                    connect(...args: unknown[]) {
+                        const index = typeof args[0] === 'number' ? 1 : 0;
+                        const options = args[index] as tls.ConnectionOptions;
+                        if (options?.socket?.remotePort === port) {
+                            args[index] = { ...options, ca: cert };
+                        }
+                        return Reflect.apply(connect, tls, args);
+                    }
+                });
+                process.env["AGENT_PROXYUSERNAME"] = "proxy-user";
+                process.env["AGENT_PROXYPASSWORD"] = "proxy-password";
+                const networkClient = createCredentials().getProxyClient(new URL(`http://127.0.0.1:${port}`));
+                const response = await networkClient.sendPostRequestAsync(`https://localhost:${port}/token`, { body: 'request-body' });
+
+                assert.strictEqual(response.status, 200);
+                assert.deepStrictEqual(response.body, { access_token: 'proxy-token' });
+                assert.strictEqual(authorization, `Basic ${Buffer.from('proxy-user:proxy-password').toString('base64')}`);
+                assert.deepStrictEqual(targetRequest, { method: 'POST', url: '/token', body: 'request-body' });
+            } finally {
+                tunnelSocket?.destroy();
+                Object.assign(tls, { connect });
+                if (previousUsername === undefined) {
+                    delete process.env["AGENT_PROXYUSERNAME"];
+                } else {
+                    process.env["AGENT_PROXYUSERNAME"] = previousUsername;
+                }
+                if (previousPassword === undefined) {
+                    delete process.env["AGENT_PROXYPASSWORD"];
+                } else {
+                    process.env["AGENT_PROXYPASSWORD"] = previousPassword;
+                }
+                await new Promise<void>(resolve => proxyServer.close(() => resolve()));
+                fs.rmSync(directory, { recursive: true, force: true });
             }
         });
     });
