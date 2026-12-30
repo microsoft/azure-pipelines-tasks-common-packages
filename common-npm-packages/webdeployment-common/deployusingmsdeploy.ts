@@ -2,6 +2,7 @@ import tl = require('azure-pipelines-task-lib/task');
 import { IExecOptions } from 'azure-pipelines-task-lib/toolrunner';
 import fs = require('fs');
 import path = require('path');
+import stream = require('stream');
 import { spawn } from 'child_process';
 
 import { copySetParamFileIfItExists, isMSDeployPackage } from './utility'; 
@@ -36,6 +37,7 @@ const DEFAULT_RETRY_COUNT = 3;
 export async function DeployUsingMSDeploy(webDeployPkg, webAppName, publishingProfile, removeAdditionalFilesFlag,
         excludeFilesFromAppDataFlag, takeAppOfflineFlag, virtualApplication, setParametersFile, additionalArguments, isFolderBasedDeployment, useWebDeploy, authType?: string) {
 
+    registerExternalOutputSecrets(publishingProfile && publishingProfile.userPWD);
     var msDeployPath = await getMSDeployFullPath();
     var msDeployDirectory = msDeployPath.slice(0, msDeployPath.lastIndexOf('\\') + 1);
     var pathVar = process.env.PATH;
@@ -94,6 +96,7 @@ export async function DeployUsingMSDeploy(webDeployPkg, webAppName, publishingPr
 
 
 export async function executeWebDeploy(webDeployArguments: WebDeployArguments): Promise<WebDeployResult> {
+    registerExternalOutputSecrets(webDeployArguments.password);
     const args = await getWebDeployArgumentsString(webDeployArguments);
     const originalPathVar = process.env.PATH;
     try {
@@ -117,6 +120,55 @@ export async function executeWebDeploy(webDeployArguments: WebDeployArguments): 
     }
     finally {
         process.env.PATH = originalPathVar;
+    }
+}
+
+export function getFilteredSecretAliases(secret: string): string[] {
+    const always: number[] = [];
+    const sometimes: number[] = [];
+    for (let p = 1; p < (secret || '').length; p++) {
+        const before = secret.substring(Math.max(0, p - 2), p);
+        const after = secret.substring(p, p + 4);
+        if (!'##'.endsWith(before) || !'vso['.startsWith(after)) {
+            continue;
+        }
+        (p >= 2 && after.length === 4 ? always : sometimes).push(p);
+    }
+    if (always.length === 0 && sometimes.length === 0) {
+        return [];
+    }
+    const aliases = new Set<string>();
+    for (let mask = 0; mask < (1 << sometimes.length); mask++) {
+        const positions = always.concat(sometimes.filter((_, i) => (mask & (1 << i)) !== 0)).sort((a, b) => b - a);
+        let alias = secret;
+        for (const p of positions) {
+            alias = alias.substring(0, p) + '_' + alias.substring(p);
+        }
+        if (alias !== secret) {
+            aliases.add(alias);
+        }
+    }
+    return [...aliases];
+}
+
+export function registerExternalOutputSecrets(...credentials: string[]): void {
+    if (tl.getPipelineFeature('DisableWebDeploymentExternalOutputFilter')) {
+        return;
+    }
+    const registered = new Set<string>();
+    const register = (value: string) => {
+        if (value && !registered.has(value)) {
+            registered.add(value);
+            tl.setSecret(value);
+        }
+    };
+    const deploymentCredentials = credentials.filter(credential => !!credential);
+    deploymentCredentials.forEach(register);
+    const secretVariables = tl.getVariables()
+        .filter(variable => variable.secret && !!variable.value)
+        .map(variable => variable.value);
+    for (const secret of deploymentCredentials.concat(secretVariables)) {
+        getFilteredSecretAliases(secret).forEach(register);
     }
 }
 
@@ -174,6 +226,7 @@ async function executeMSDeploy(msDeployCmdArgs: string, msDeployFullPath: string
         const errorFile = path.join(tl.getVariable('System.DefaultWorkingDirectory'), ERROR_FILE_NAME);
         const fd = fs.openSync(errorFile, "w");
         const errorStream = fs.createWriteStream("", { fd: fd });
+        const filterExternalOutput = !tl.getPipelineFeature('DisableWebDeploymentExternalOutputFilter');
 
         let msDeployError = null;
 
@@ -201,7 +254,7 @@ async function executeMSDeploy(msDeployCmdArgs: string, msDeployFullPath: string
                 }
             }
             if (compatibilityFixEnabled) {
-                await executeSecureMSDeploy(msDeployFullPath, msDeployCmdArgsArray, errorStream);
+                await executeSecureMSDeploy(msDeployFullPath, msDeployCmdArgsArray, errorStream, filterExternalOutput);
             } else {
                 let options: IExecOptions;
                 let toolPath: string;
@@ -213,9 +266,20 @@ async function executeMSDeploy(msDeployCmdArgs: string, msDeployFullPath: string
                         throw new Error('Secure MSDeploy execution could not resolve a space-free path for msdeploy.exe. ' +
                             'The deployment was stopped instead of falling back to shell-based execution.');
                     }
-                    options = { failOnStdErr: true, errStream: errorStream, windowsVerbatimArguments: true };
+                    options = {
+                        failOnStdErr: true,
+                        errStream: errorStream,
+                        windowsVerbatimArguments: true,
+                        ...(filterExternalOutput ? { externalOutput: { source: 'childProcess' } } : {})
+                    };
                 } else {
-                    options = { failOnStdErr: true, errStream: errorStream, windowsVerbatimArguments: true, shell: true };
+                    options = {
+                        failOnStdErr: true,
+                        errStream: errorStream,
+                        windowsVerbatimArguments: true,
+                        shell: true,
+                        ...(filterExternalOutput ? { externalOutput: { source: 'childProcess' } } : {})
+                    };
                     toolPath = "msdeploy";
                 }
                 await tl.exec(toolPath, msDeployCmdArgsArray, options);
@@ -229,7 +293,7 @@ async function executeMSDeploy(msDeployCmdArgs: string, msDeployFullPath: string
     });
 }
 
-function executeSecureMSDeploy(toolPath: string, args: string[], errorStream: fs.WriteStream): Promise<void> {
+function executeSecureMSDeploy(toolPath: string, args: string[], errorStream: fs.WriteStream, filterExternalOutput: boolean): Promise<void> {
     if (/["\r\n]/.test(toolPath)) {
         throw new Error('Invalid character in MSDeploy executable path: double quotes and newlines are not allowed.');
     }
@@ -242,17 +306,40 @@ function executeSecureMSDeploy(toolPath: string, args: string[], errorStream: fs
             shell: false
         });
         let wroteToStdErr = false;
-        child.stdout.on('data', (data: Buffer) => process.stdout.write(data));
-        child.stderr.on('data', (data: Buffer) => {
-            wroteToStdErr = true;
-            errorStream.write(data);
-        });
-        child.stdout.on('error', reject);
-        child.stderr.on('error', reject);
+        let streamError: Error = null;
+        const filterStreams: stream.Readable[] = [];
+        if (filterExternalOutput) {
+            const failAfterExit = (error: Error) => {
+                if (!streamError) {
+                    streamError = error;
+                    child.kill();
+                }
+            };
+            const stdoutFilter = tl.createExternalOutputStream({ source: 'childProcess' });
+            const stderrFilter = tl.createExternalOutputStream({ source: 'childProcess', destination: errorStream });
+            filterStreams.push(stdoutFilter, stderrFilter);
+            stdoutFilter.on('error', failAfterExit);
+            stderrFilter.on('error', failAfterExit);
+            child.stdout.on('error', failAfterExit);
+            child.stderr.on('error', failAfterExit);
+            child.stdout.pipe(stdoutFilter);
+            child.stderr.on('data', () => { wroteToStdErr = true; });
+            child.stderr.pipe(stderrFilter);
+        } else {
+            child.stdout.on('data', (data: Buffer) => process.stdout.write(data));
+            child.stderr.on('data', (data: Buffer) => {
+                wroteToStdErr = true;
+                errorStream.write(data);
+            });
+            child.stdout.on('error', reject);
+            child.stderr.on('error', reject);
+        }
         // Spawn errors include spawnargs; do not propagate credential-bearing metadata to task logs.
         child.on('error', (error: Error) => reject(new Error(error.message)));
-        child.on('close', (code: number | null, signal: string | null) => {
-            if (signal) {
+        const settle = (code: number | null, signal: string | null) => {
+            if (streamError) {
+                reject(streamError);
+            } else if (signal) {
                 reject(new Error(`MSDeploy was terminated by signal ${signal}.`));
             } else if (code !== 0) {
                 reject(new Error(`MSDeploy exited with code ${code}.`));
@@ -261,6 +348,15 @@ function executeSecureMSDeploy(toolPath: string, args: string[], errorStream: fs
             } else {
                 resolve();
             }
+        };
+        child.on('close', (code: number | null, signal: string | null) => {
+            if (filterStreams.length === 0) {
+                settle(code, signal);
+                return;
+            }
+            Promise.all(filterStreams.map(s => s.readableEnded || s.destroyed ? null :
+                new Promise(r => { s.once('end', r); s.once('close', r); s.once('error', r); })))
+                .then(() => settle(code, signal));
         });
     });
 }
