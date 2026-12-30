@@ -1,6 +1,5 @@
 import tl = require('azure-pipelines-task-lib/task');
-import Q = require('q');
-var parseString = require('xml2js').parseString;
+const { parseStringPromise } = require('xml2js');
 import { AzureAppService } from './azure-arm-app-service';
 import { Kudu } from './azure-arm-app-service-kudu';
 import webClient = require('./webClient');
@@ -85,24 +84,16 @@ export class AzureAppServiceUtility {
 
     public async getWebDeployPublishingProfile(): Promise<any> {
         var publishingProfile = await this._appService.getPublishingProfileWithSecrets();
-        var defer = Q.defer<any>();
-        parseString(publishingProfile, (error, result) => {
-            if (!!error) {
-                defer.reject(error);
-            }
-            var publishProfile = result && result.publishData && result.publishData.publishProfile ? result.publishData.publishProfile : null;
-            if (publishProfile) {
-                for (var index in publishProfile) {
-                    if (publishProfile[index].$ && publishProfile[index].$.publishMethod === "MSDeploy") {
-                        defer.resolve(result.publishData.publishProfile[index].$);
-                    }
+        const result = await parseStringPromise(publishingProfile);
+        const profiles = result?.publishData?.publishProfile;
+        if (profiles) {
+            for (const profile of profiles) {
+                if (profile.$?.publishMethod === "MSDeploy") {
+                    return profile.$;
                 }
             }
-
-            defer.reject(tl.loc('ErrorNoSuchDeployingMethodExists'));
-        });
-
-        return defer.promise;
+        }
+        throw tl.loc('ErrorNoSuchDeployingMethodExists');
     }
 
     public async getApplicationURL(virtualApplication?: string): Promise<string> {

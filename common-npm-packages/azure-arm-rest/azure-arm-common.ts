@@ -3,33 +3,22 @@ import fs = require('fs');
 import path = require('path');
 import querystring = require('querystring');
 
-import { Mutex } from 'async-mutex';
 import { getHandlerFromToken, WebApi } from 'azure-devops-node-api';
 import tl = require('azure-pipelines-task-lib/task');
-import { HttpsProxyAgent } from 'https-proxy-agent';
-import fetch = require('node-fetch');
+import httpClient = require('typed-rest-client/HttpClient');
 import jwt = require('jsonwebtoken');
-import Q = require('q');
 
 import azCliUtility = require('./azCliUtility');
 import AzureModels = require('./azureModels');
 import constants = require('./constants');
 import webClient = require('./webClient');
 
-// Important note! Since the msal v2.** and @azure/identity don't work with Node 10, and we still need to support Node 10 execution handler, a dynamic loading was implemented.
-// Dynamic loading imposes restrictions on type validation when compiling TypeScript and we can't use it in this case.
-// For this reason, all msal types and @azure/identity types were temporarily replaced with 'any' type.
-// When the support for Node 10 is dropped, the types should be restored and the dynamic loading should be removed.
-
-/// Dynamic msal loading based on the node version
 const nodeVersion = parseInt(process.version.split('.')[0].replace('v', ''));
-const msalVer = nodeVersion < 16 ? "msalv1" : "msalv3";
 
 // Maximum backoff timeout for creating AAD token in milliseconds
 const MAX_CREATE_AAD_TOKEN_BACKOFF_TIMEOUT = 15000;
 
-tl.debug('Using ' + msalVer);
-const msal = require(msalVer);
+const msal = require("@azure/msal-node");
 
 /// Dynamic @azure/identity loading based on the node version
 /// Tasks can bundle SDK dependencies requiring Node 22+. Keep loading aligned with scoped-client selection.
@@ -58,19 +47,18 @@ export class ApplicationTokenCredentials {
     private accessToken?: string;
     private certFilePath?: string;
     private isADFSEnabled?: boolean;
-    private token_deferred: Q.Promise<string>;
+    private token_deferred: Promise<string>;
     private useMSAL: boolean;
     private msalInstance: any; //msal.ConfidentialClientApplication
     private scopes: any;
     private allowScopeLevelToken: boolean;
+    private tokenQueue: Promise<void> = Promise.resolve();
 
     // Records the audience/outcome of the most recent acquireTokenForScope call so callers
     // (e.g. the Kudu auth layer) can emit a single unified auth-mode telemetry event without
     // re-deriving the scoped-vs-broad decision. Non-sensitive metadata only - never a token.
     private _lastRequestedAudience: string = undefined;
     private _lastScopeOutcome: string = undefined;
-
-    private readonly tokenMutex: Mutex;
 
     constructor(
         connectedServiceName: string,
@@ -158,15 +146,14 @@ export class ApplicationTokenCredentials {
         this.useMSAL = useMSAL;
         this.scopes = scopes;
         this.allowScopeLevelToken = allowScopeLevelToken || false;
-        this.tokenMutex = new Mutex();
     }
 
     /**
      * @deprecated ADAL related methods are deprecated and will be removed.
-     * Use Use `getMSALToken(force?: boolean)` instead.
+     * Use `getMSALToken(force?: boolean)` instead.
+     * Returns a native Promise starting in version 4.285.0; use `await` or standard Promise methods.
      */
-    public static getMSIAuthorizationToken(retyCount: number, timeToWait: number, baseUrl: string, msiClientId?: string): Q.Promise<string> {
-        var deferred = Q.defer<string>();
+    public static async getMSIAuthorizationToken(retyCount: number, timeToWait: number, baseUrl: string, msiClientId?: string): Promise<string> {
         let webRequest = new webClient.WebRequest();
         webRequest.method = "GET";
         let apiVersion = "2018-02-01";
@@ -177,33 +164,19 @@ export class ApplicationTokenCredentials {
             "Metadata": true
         };
 
-        webClient.sendRequest(webRequest).then(
-            (response: webClient.WebResponse) => {
-                if (response.statusCode == 200) {
-                    deferred.resolve(response.body.access_token);
-                }
-                else if (response.statusCode == 429 || response.statusCode == 500) {
-                    if (retyCount < retryLimit) {
-                        let waitedTime = 2000 + timeToWait * 2;
-                        retyCount += 1;
-                        setTimeout(() => {
-                            deferred.resolve(this.getMSIAuthorizationToken(retyCount, waitedTime, baseUrl, msiClientId));
-                        }, waitedTime);
-                    }
-                    else {
-                        deferred.reject(tl.loc('CouldNotFetchAccessTokenforMSIStatusCode', response.statusCode, response.statusMessage));
-                    }
-                }
-                else {
-                    deferred.reject(tl.loc('CouldNotFetchAccessTokenforMSIDueToMSINotConfiguredProperlyStatusCode', response.statusCode, response.statusMessage));
-                }
-            },
-            (error) => {
-                deferred.reject(error);
+        const response = await webClient.sendRequest(webRequest);
+        if (response.statusCode == 200) {
+            return response.body.access_token;
+        }
+        if (response.statusCode == 429 || response.statusCode == 500) {
+            if (retyCount < retryLimit) {
+                const waitedTime = 2000 + timeToWait * 2;
+                await new Promise(resolve => setTimeout(resolve, waitedTime));
+                return this.getMSIAuthorizationToken(retyCount + 1, waitedTime, baseUrl, msiClientId);
             }
-        );
-
-        return deferred.promise;
+            throw tl.loc('CouldNotFetchAccessTokenforMSIStatusCode', response.statusCode, response.statusMessage);
+        }
+        throw tl.loc('CouldNotFetchAccessTokenforMSIDueToMSINotConfiguredProperlyStatusCode', response.statusCode, response.statusMessage);
     }
 
     public getTenantId(): string {
@@ -218,17 +191,12 @@ export class ApplicationTokenCredentials {
         return this.useMSAL;
     }
 
-    public async getToken(force?: boolean): Promise<string> {
-        // run exclusively to prevent race conditions
-        const release = await this.tokenMutex.acquire();
-
-        try {
-            const promisedTokenResult = this.getUseMSAL() ? this.getMSALToken(force) : this.getADALToken(force);
-            return await promisedTokenResult;
-        } finally {
-            // release it for every situation
-            release();
-        }
+    public getToken(force?: boolean): Promise<string> {
+        const tokenResult = this.tokenQueue.then(() =>
+            this.getUseMSAL() ? this.getMSALToken(force) : this.getADALToken(force)
+        );
+        this.tokenQueue = tokenResult.then(() => undefined, () => undefined);
+        return tokenResult;
     }
 
     private static async initOIDCToken(connection: WebApi, projectId: string, hub: string, planId: string, jobId: string, serviceConnectionId: string, retryCount: number = 0, timeToWait: number = 2000): Promise<string> {
@@ -268,8 +236,8 @@ export class ApplicationTokenCredentials {
         }
     }
 
-    // Extracted as its own (overridable) method purely so tests can simulate the Node <16 branch
-    // of acquireTokenForScope without needing an actual Node 10 runtime.
+    // Extracted as its own (overridable) method purely so tests can simulate the Node <22 branch
+    // of acquireTokenForScope without needing an actual Node 16/20 runtime.
     private supportsModernIdentity(): boolean {
         return nodeVersion >= 22;
     }
@@ -284,44 +252,53 @@ export class ApplicationTokenCredentials {
     }
 
     private getProxyClient(agentProxyURL: URL): any /*msal.INetworkModule*/ {
-        let proxyURL = `${agentProxyURL.protocol}//${agentProxyURL.host}`;
+        const proxyURL = `${agentProxyURL.protocol}//${agentProxyURL.host}`;
 
         const agentProxyUsername: string = tl.getVariable("agent.proxyusername");
         const agentProxyPassword: string = tl.getVariable("agent.proxypassword");
 
-        const encodedProxyUsername: string = agentProxyUsername ? encodeURIComponent(agentProxyUsername) : '';
-        const encodedProxyPassword: string = agentProxyPassword ? encodeURIComponent(agentProxyPassword) : '';
-
         if (agentProxyUsername) {
-            // basic auth
-            proxyURL = `${agentProxyURL.protocol}//${encodedProxyUsername}:${encodedProxyPassword}@${agentProxyURL.host}`;
-            tl.debug(`MSAL - Proxy setup with auth is: ${agentProxyURL.protocol}//${encodedProxyUsername}:***@${agentProxyURL.host}`);
+            tl.debug(`MSAL - Proxy setup with auth is: ${proxyURL}`);
         } else {
-            // no auth
             tl.debug(`MSAL - Proxy setup with no-auth is: ${proxyURL}`);
         }
 
-        // direct usage of msalConfig.system.proxyUrl is not available at the moment due to the fact that Object.fromEntries requires >=Node12
-        const proxyAgent = new HttpsProxyAgent(proxyURL);
+        const client = new httpClient.HttpClient(null, null, {
+            allowRedirects: false,
+            proxy: {
+                proxyUrl: proxyURL,
+                proxyUsername: agentProxyUsername || undefined,
+                proxyPassword: agentProxyUsername ? agentProxyPassword || "" : undefined,
+                // buildMSAL already checked the agent's bypass list; don't apply NO_PROXY here.
+                proxyBypassHosts: []
+            }
+        });
+
+        const sendRequest = async (method: string, url: string, options: any) => {
+            const response = method === "GET"
+                ? await client.get(url, options && options.headers)
+                : await client.post(url, options && options.body || "", options && options.headers);
+
+            const headers: Record<string, string> = {};
+            for (const [name, value] of Object.entries(response.message.headers)) {
+                if (value !== undefined) {
+                    headers[name] = Array.isArray(value) ? value.join(", ") : value;
+                }
+            }
+
+            return {
+                status: response.message.statusCode,
+                headers,
+                body: JSON.parse(await response.readBody())
+            };
+        };
 
         const proxyNetworkClient: any /*msal.INetworkModule*/ = {
             async sendGetRequestAsync(url, options) {
-                const customOptions = { ...options, ...{ method: "GET", agent: proxyAgent } }
-                const response = await fetch(url, customOptions);
-                return {
-                    status: response.status,
-                    headers: Object.create(Object.prototype, response.headers.raw()),
-                    body: await response.json()
-                }
+                return sendRequest("GET", url, options);
             },
             async sendPostRequestAsync(url, options) {
-                const customOptions = { ...options, ...{ method: "POST", agent: proxyAgent } }
-                const response = await fetch(url, customOptions);
-                return {
-                    status: response.status,
-                    headers: Object.create(Object.prototype, response.headers.raw()),
-                    body: await response.json()
-                }
+                return sendRequest("POST", url, options);
             }
         };
 
@@ -588,8 +565,7 @@ export class ApplicationTokenCredentials {
             if (this.allowScopeLevelToken && this.scopes && this.scopes[scopeKind]) {
                 tl.debug(`allowScopeLevelToken is enabled, using scope: ${this.scopes[scopeKind]}`);
                 if (!this.supportsModernIdentity()) {
-                    // Keep the mapped audience with the compatible client: MSAL v1 on Node 10,
-                    // MSAL v3 on Node 16/20. Do not fall back to an ARM-audience token.
+                    // Keep the mapped audience with MSAL on Node 16/20. Do not fall back to an ARM-audience token.
                     tl.debug(`Node ${nodeVersion} detected; using MSAL to acquire scoped token instead of @azure/identity.`);
                     // A cached MSAL client may hold an expired WIF assertion. Fetch a fresh one once,
                     // outside MSAL's retry loop, so an OIDC failure keeps its original message.
@@ -828,12 +804,10 @@ export class ApplicationTokenCredentials {
      * @deprecated ADAL related methods are deprecated and will be removed.
      * Use Use `getMSALToken(force?: boolean)` instead.
      */
-    private getADALToken(force?: boolean): Q.Promise<string> {
+    private getADALToken(force?: boolean): Promise<string> {
         if (!!this.accessToken && !force) {
             tl.debug("==================== USING ENDPOINT PROVIDED ACCESS TOKEN ====================");
-            let deferred = Q.defer<string>();
-            deferred.resolve(this.accessToken);
-            return deferred.promise;
+            return Promise.resolve(this.accessToken);
         }
 
         if (!this.token_deferred || force) {
@@ -852,7 +826,7 @@ export class ApplicationTokenCredentials {
      * @deprecated ADAL related methods are deprecated and will be removed.
      * Use Use `getMSALToken(force?: boolean)` instead.
      */
-    private _getSPNAuthorizationToken(): Q.Promise<string> {
+    private _getSPNAuthorizationToken(): Promise<string> {
         if (this.authType == constants.AzureServicePrinicipalAuthentications.servicePrincipalKey) {
             return this._getSPNAuthorizationTokenFromKey();
         }
@@ -864,8 +838,7 @@ export class ApplicationTokenCredentials {
      * @deprecated ADAL related methods are deprecated and will be removed.
      * Use Use `getMSALToken(force?: boolean)` instead.
      */
-    private _getSPNAuthorizationTokenFromCertificate(): Q.Promise<string> {
-        var deferred = Q.defer<string>();
+    private _getSPNAuthorizationTokenFromCertificate(): Promise<string> {
         let webRequest = new webClient.WebRequest();
         webRequest.method = "POST";
         webRequest.uri = this.authorityUrl + (this.isADFSEnabled ? "" : this.tenantId) + "/oauth2/token/";
@@ -885,31 +858,22 @@ export class ApplicationTokenCredentials {
             retryRequestTimedout: null
         };
 
-        webClient.sendRequest(webRequest, webRequestOptions).then(
-            (response: webClient.WebResponse) => {
-                if (response.statusCode == 200) {
-                    deferred.resolve(response.body.access_token);
-                }
-                else if ([400, 401, 403].indexOf(response.statusCode) != -1) {
-                    deferred.reject(tl.loc('ExpiredServicePrincipal'));
-                }
-                else {
-                    deferred.reject(tl.loc('CouldNotFetchAccessTokenforAzureStatusCode', response.statusCode, response.statusMessage));
-                }
-            },
-            (error) => {
-                deferred.reject(error)
+        return webClient.sendRequest(webRequest, webRequestOptions).then(response => {
+            if (response.statusCode == 200) {
+                return response.body.access_token;
             }
-        );
-        return deferred.promise;
+            if ([400, 401, 403].indexOf(response.statusCode) != -1) {
+                throw tl.loc('ExpiredServicePrincipal');
+            }
+            throw tl.loc('CouldNotFetchAccessTokenforAzureStatusCode', response.statusCode, response.statusMessage);
+        });
     }
 
     /**
      * @deprecated ADAL related methods are deprecated and will be removed.
      * Use Use `getMSALToken(force?: boolean)` instead.
      */
-    private _getSPNAuthorizationTokenFromKey(): Q.Promise<string> {
-        var deferred = Q.defer<string>();
+    private _getSPNAuthorizationTokenFromKey(): Promise<string> {
         let webRequest = new webClient.WebRequest();
         webRequest.method = "POST";
         webRequest.uri = this.authorityUrl + (this.isADFSEnabled ? "" : this.tenantId) + "/oauth2/token/";
@@ -931,24 +895,15 @@ export class ApplicationTokenCredentials {
             retryRequestTimedout: null
         };
 
-        webClient.sendRequest(webRequest, webRequestOptions).then(
-            (response: webClient.WebResponse) => {
-                if (response.statusCode == 200) {
-                    deferred.resolve(response.body.access_token);
-                }
-                else if ([400, 401, 403].indexOf(response.statusCode) != -1) {
-                    deferred.reject(tl.loc('ExpiredServicePrincipal'));
-                }
-                else {
-                    deferred.reject(tl.loc('CouldNotFetchAccessTokenforAzureStatusCode', response.statusCode, response.statusMessage));
-                }
-            },
-            (error) => {
-                deferred.reject(error)
+        return webClient.sendRequest(webRequest, webRequestOptions).then(response => {
+            if (response.statusCode == 200) {
+                return response.body.access_token;
             }
-        );
-
-        return deferred.promise;
+            if ([400, 401, 403].indexOf(response.statusCode) != -1) {
+                throw tl.loc('ExpiredServicePrincipal');
+            }
+            throw tl.loc('CouldNotFetchAccessTokenforAzureStatusCode', response.statusCode, response.statusMessage);
+        });
     }
 
     public getOpenSSLPath() {
